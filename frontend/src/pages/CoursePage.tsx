@@ -26,7 +26,10 @@ const SAVE_STATUS_LABEL: Record<SaveStatus, string> = {
   error: 'Не удалось сохранить черновик — проверьте соединение',
 };
 
-const POLL_INTERVAL_MS = 1000;
+// Не запускаем новый запрос, пока предыдущий ещё не завершился: при
+// медленном backend setInterval иначе накапливает запросы статуса и
+// исчерпывает пул соединений PostgreSQL.
+const POLL_INTERVAL_MS = 1500;
 const TERMINAL_STATUSES = new Set(['done', 'cancelled', 'system_error']);
 const DRAWER_WIDTH = 300;
 
@@ -1075,6 +1078,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   const [completingItem, setCompletingItem] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollInFlight = useRef(false);
   const treeRequestSeq = useRef(0);
 
   // IDE-002: id пользователя — только для ключа локальной резервной копии
@@ -1167,6 +1171,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
 
   useEffect(() => () => {
     if (pollTimer.current) clearInterval(pollTimer.current);
+    pollInFlight.current = false;
   }, []);
 
   const handleCodeChange = (value: string) => {
@@ -1292,6 +1297,11 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
       const created = await api.submit(selected.problem_revision_id, code);
       setSubmission(created);
       pollTimer.current = setInterval(async () => {
+        // Запросы polling могут выполняться дольше интервала. Не допускаем
+        // перекрывающиеся GET, иначе несколько медленных вкладок быстро
+        // занимают весь backend DB pool.
+        if (pollInFlight.current) return;
+        pollInFlight.current = true;
         try {
           const updated = await api.getSubmission(created.id);
           setSubmission(updated);
@@ -1312,6 +1322,8 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
         } catch (e: any) {
           setError(e.message);
           if (pollTimer.current) clearInterval(pollTimer.current);
+        } finally {
+          pollInFlight.current = false;
         }
       }, POLL_INTERVAL_MS);
     } catch (e: any) {
