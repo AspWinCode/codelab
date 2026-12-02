@@ -432,3 +432,26 @@ def send_reminder(db: Session, submission_id: int) -> None:
     else:
         body = "Не забудьте сдать работу."
     notify(db, submission.user_id, NotificationType.PROJECT_REMINDER, f"Напоминание: «{title}»", body=body)
+
+
+def send_course_reminder(db: Session, course_id: int, user_id: int, reason: Optional[str] = None) -> None:
+    """Адресное напоминание из аналитики группы.
+
+    Использует уже существующий необязательный канал уведомлений тренера,
+    но не требует, чтобы у ученика была создана сдача проекта.
+    """
+    enrollment = db.query(Enrollment).filter(
+        Enrollment.course_id == course_id,
+        Enrollment.user_id == user_id,
+        Enrollment.status == EnrollmentStatus.ACTIVE,
+    ).first()
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Активное зачисление не найдено")
+    course = db.query(Course).filter(Course.id == course_id).first()
+    user = db.query(User).filter(User.id == user_id).first()
+    if not course or not user:
+        raise HTTPException(status_code=404, detail="Ученик или курс не найден")
+    body = "Откройте курс и продолжите обучение."
+    if reason:
+        body = f"Сигнал: {reason}. Откройте курс и продолжите обучение."
+    notify(db, user.id, NotificationType.PROJECT_REMINDER, f"Напоминание по курсу «{course.title}»", body=body)

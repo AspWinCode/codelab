@@ -727,6 +727,7 @@ class ProjectReviewIn(BaseModel):
     score: Optional[float] = None
     comment: str
 
+
     @field_validator("decision")
     @classmethod
     def _decision_must_be_known(cls, value: str) -> str:
@@ -746,6 +747,10 @@ class ProjectReviewIn(BaseModel):
         if self.decision == "accepted" and self.score is None:
             raise ValueError("При принятии работы нужно поставить оценку")
         return self
+
+
+class CourseReminderIn(BaseModel):
+    reason: Optional[str] = None
 
 
 class EnvironmentOut(BaseModel):
