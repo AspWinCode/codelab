@@ -359,6 +359,8 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
 }) {
   const steps = item.steps || [];
   const [stepIndex, setStepIndex] = useState(0);
+  const [stepChecks, setStepChecks] = useState<boolean[]>([]);
+  const [stepCheckBusy, setStepCheckBusy] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [marking, setMarking] = useState(false);
   // Ширина левой панели (инструкция) в процентах — ученик тянет разделитель,
@@ -370,6 +372,11 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { setStepIndex(0); }, [item.id]);
+
+  useEffect(() => {
+    if (preview || !steps.length) { setStepChecks([]); return; }
+    api.getStepChecks(courseId, item.id).then((result) => setStepChecks(result.checks)).catch(() => setStepChecks([]));
+  }, [courseId, item.id, preview, steps.length]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -418,6 +425,27 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
           )}
           <Box className="preview" dangerouslySetInnerHTML={{ __html: renderContentHtml(step?.content || '') }} />
           <SnapAssets assets={step?.assets} />
+          {steps.length > 0 && (
+            <Box sx={{ mt: 2, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              <Typography variant="subtitle2" sx={{ mb: 0.75 }}>Чек-лист выполнения</Typography>
+              <Stack spacing={0.25}>
+                {steps.map((stepItem, index) => (
+                  <FormControlLabel
+                    key={index}
+                    control={<Checkbox size="small" checked={Boolean(stepChecks[index])} disabled={preview || stepCheckBusy === index}
+                      onChange={async (event) => {
+                        setStepCheckBusy(index);
+                        try {
+                          const result = await api.updateStepCheck(courseId, item.id, index, event.target.checked);
+                          setStepChecks(result.checks);
+                        } finally { setStepCheckBusy(null); }
+                      }} />}
+                    label={stepItem.title || `Шаг ${index + 1}`}
+                  />
+                ))}
+              </Stack>
+            </Box>
+          )}
         </Box>
         {steps.length > 1 && (
           <Stack direction="row" spacing={1.5} sx={{ p: 2, borderTop: '1px solid', borderColor: 'divider' }}>

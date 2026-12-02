@@ -335,6 +335,9 @@ class ItemCompletion(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     item_id = Column(Integer, ForeignKey("learning_items.id"), nullable=False, index=True)
     completed_at = Column(DateTime(timezone=True), server_default=func.now())
+    # Отдельный прогресс по шагам Snap/GDevelop/Черепашки. Индексы совпадают
+    # с LearningItem.steps и не влияют на общий факт завершения элемента.
+    step_checks = Column(JSON, nullable=False, default=list)
 
     user = relationship("User")
     item = relationship("LearningItem")

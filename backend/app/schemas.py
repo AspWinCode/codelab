@@ -368,6 +368,15 @@ class LastPositionIn(BaseModel):
     item_id: int
 
 
+class StepCheckUpdate(BaseModel):
+    step_index: int
+    checked: bool
+
+
+class StepChecksOut(BaseModel):
+    checks: List[bool]
+
+
 class CourseOverviewOut(BaseModel):
     """ANA-001: агрегированные метрики курса."""
 
