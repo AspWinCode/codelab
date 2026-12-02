@@ -112,17 +112,19 @@ function SubmissionResultDetails({ s }: { s: Submission }) {
  * на проверку тренеру; "на доработку" не редактирует старую попытку — донос
  * нового файла заводит следующую (см. app/services/project_admin.py в
  * Codelab), поэтому после каждой загрузки состояние перечитывается целиком. */
-function ProjectView({ item, editorUrl, editorTitle, editorOrigin }: {
+function ProjectView({ item, editorUrl, editorTitle, editorOrigin, snapBridge }: {
   item: LearningItemTree;
   editorUrl?: string;
   editorTitle?: string;
   editorOrigin?: string;
+  snapBridge?: boolean;
 }) {
   const [submission, setSubmission] = useState<ProjectSubmission | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<HTMLIFrameElement | null>(null);
 
   const load = async () => {
     try {
@@ -147,17 +149,20 @@ function ProjectView({ item, editorUrl, editorTitle, editorOrigin }: {
     if (!editorOrigin) return;
     const onMessage = async (event: MessageEvent) => {
       if (event.origin !== editorOrigin) return;
-      const data = event.data as { type?: string; taskId?: number; xml?: string } | null;
-      if (!data || data.type !== 'codelab-snap-submit' || data.taskId !== item.id || typeof data.xml !== 'string') return;
+      const data = event.data as { type?: string; selector?: string; taskId?: number; xml?: string; response?: string } | null;
+      const isSnapApiResponse = snapBridge && data?.selector === 'getProjectXML' && event.source === editorRef.current?.contentWindow;
+      const isSubmitMessage = data?.type === 'codelab-snap-submit' && data.taskId === item.id && typeof data.xml === 'string';
+      if (!data || (!isSnapApiResponse && !isSubmitMessage)) return;
       const source = event.source as Window | null;
       const reply = (ok: boolean, message: string) => {
         source?.postMessage({ type: 'codelab-snap-submit-result', taskId: item.id, ok, message }, editorOrigin);
       };
-      if (!data.xml.trim()) { reply(false, 'Пустой проект — нечего сдавать.'); return; }
+      const xml = isSnapApiResponse ? data.response : data.xml;
+      if (typeof xml !== 'string' || !xml.trim()) { reply(false, 'Пустой проект — нечего сдавать.'); return; }
       setUploading(true);
       setError('');
       try {
-        await api.uploadProjectFile(item.id, new File([data.xml], `snap_project_${item.id}.xml`, { type: 'application/xml' }));
+        await api.uploadProjectFile(item.id, new File([xml], `snap_project_${item.id}.xml`, { type: 'application/xml' }));
         const fresh = await api.getProjectSubmission(item.id);
         setSubmission(await api.submitProjectSubmission(fresh.id));
         reply(true, 'Проект Snap отправлен на проверку тренеру.');
@@ -168,7 +173,13 @@ function ProjectView({ item, editorUrl, editorTitle, editorOrigin }: {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [editorOrigin, item.id]);
+  }, [editorOrigin, item.id, snapBridge]);
+
+  const requestSnapSubmission = () => {
+    if (!editorOrigin || !editorRef.current?.contentWindow || uploading) return;
+    setError('');
+    editorRef.current.contentWindow.postMessage({ selector: 'getProjectXML', params: [] }, editorOrigin);
+  };
 
   const onFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -256,11 +267,18 @@ function ProjectView({ item, editorUrl, editorTitle, editorOrigin }: {
       {editorUrl && (
         <Box sx={{ height: 'min(62vh, 720px)', minHeight: 420, mb: 3, border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
           <iframe
+            ref={editorRef}
             src={editorUrl}
             title={editorTitle || 'Редактор проекта'}
             style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           />
         </Box>
+      )}
+
+      {snapBridge && (
+        <Button variant="contained" color="success" onClick={requestSnapSubmission} disabled={uploading} sx={{ mb: 2 }}>
+          {uploading ? 'Отправляем проект…' : 'Сдать проект из Snap'}
+        </Button>
       )}
 
       <Typography variant="h3" sx={{ mb: 1 }}>Файлы</Typography>
@@ -1584,6 +1602,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               editorUrl={SNAP_URL}
               editorTitle="Snap!"
               editorOrigin={new URL(SNAP_URL).origin}
+              snapBridge
             />
           ) : selected && selected.type === 'oge_task' ? (
             <OgeTaskView
