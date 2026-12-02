@@ -1138,6 +1138,22 @@ function VerdictChip({ verdict, score }: { verdict: string | null; score: number
   return <Chip size="small" color={color} label={score !== null ? `${verdict} · ${score}` : verdict} />;
 }
 
+function SubmissionNextAction({ submission }: { submission: Submission }) {
+  if (submission.verdict === 'Accepted') {
+    return <Alert severity="success" sx={{ mt: 1 }}>Задача решена. Перейдите к следующему элементу курса.</Alert>;
+  }
+  if (submission.verdict === 'Wrong Answer') {
+    return <Alert severity="warning" sx={{ mt: 1 }}>Сравните блоки «Ваш вывод» и «Должно быть», затем проверьте граничные случаи.</Alert>;
+  }
+  if (submission.verdict === 'Time Limit Exceeded') {
+    return <Alert severity="warning" sx={{ mt: 1 }}>Проверьте циклы и повторные вычисления: программа не уложилась в ограничение времени.</Alert>;
+  }
+  if (submission.verdict === 'Runtime Error' || submission.stderr) {
+    return <Alert severity="info" sx={{ mt: 1 }}>Прочитайте сообщение об ошибке и проверьте строку, на которую указывает трассировка.</Alert>;
+  }
+  return null;
+}
+
 /** STU-002: структура курса, статусы элементов, доступность заблокированных
  * (LMS-004). STU-004: история попыток по выбранной задаче. STU-005: последняя
  * открытая позиция сохраняется на сервере и подставляется через ?item=.
@@ -1731,6 +1747,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                         : <VerdictChip verdict={submission.verdict} score={submission.score} />}
                     </Stack>
                     {TERMINAL_STATUSES.has(submission.status) && <SubmissionResultDetails s={submission} />}
+                    {TERMINAL_STATUSES.has(submission.status) && <SubmissionNextAction submission={submission} />}
                   </Box>
                 )}
 
