@@ -1,4 +1,4 @@
-from app.models import Course, Enrollment, LearningItem, LearningItemType, Submission, User, Verdict
+from app.models import Course, Enrollment, ItemCompletion, LearningItem, LearningItemType, Submission, User, Verdict
 from sqlalchemy.orm import Session
 
 
@@ -11,7 +11,8 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
         .order_by(Submission.created_at.desc())
         .all()
     )
-    if not submissions:
+    enrollments = db.query(Enrollment).filter(Enrollment.user_id == user.id).all()
+    if not submissions and not enrollments:
         return None
 
     accepted_by_problem: dict[int, Submission] = {}
@@ -24,7 +25,8 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
     # Прогресс считается по версии курса, зафиксированной в назначении
     # (MGR-003) — правки черновика после публикации на неё не влияют (STU-003).
     courses = []
-    enrollments = db.query(Enrollment).filter(Enrollment.user_id == user.id).all()
+    checklist_total = 0
+    checklist_done = 0
     for enrollment in enrollments:
         version_id = enrollment.course_version_id
         if not version_id:
@@ -37,8 +39,27 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             .filter(LearningItem.course_version_id == version_id, LearningItem.type == LearningItemType.TASK)
             .all()
         )
-        if not task_items:
+        interactive_items = (
+            db.query(LearningItem)
+            .filter(
+                LearningItem.course_version_id == version_id,
+                LearningItem.type.in_((LearningItemType.SNAP_TASK, LearningItemType.GDEVELOP_TASK, LearningItemType.TURTLE_TASK)),
+            )
+            .all()
+        )
+        if not task_items and not interactive_items:
             continue
+        course_checklist_total = sum(len(item.steps or []) for item in interactive_items)
+        completion_rows = db.query(ItemCompletion).filter(
+            ItemCompletion.user_id == user.id,
+            ItemCompletion.item_id.in_([item.id for item in interactive_items]),
+        ).all() if interactive_items else []
+        course_checklist_done = sum(
+            sum(1 for checked in (row.step_checks or []) if checked)
+            for row in completion_rows
+        )
+        checklist_total += course_checklist_total
+        checklist_done += course_checklist_done
         problem_ids = {item.problem_revision_id for item in task_items if item.problem_revision_id}
         solved = problem_ids & accepted_by_problem.keys()
         courses.append({
@@ -47,6 +68,8 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             "tasks_total": len(problem_ids),
             "tasks_solved": len(solved),
             "points": int(sum(accepted_by_problem[pid].score or 0 for pid in solved)),
+            "checklist_steps_total": course_checklist_total,
+            "checklist_steps_done": course_checklist_done,
         })
 
     recent = [
@@ -65,4 +88,6 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
         "rank_name": None,
         "courses": courses,
         "recent_submissions": recent,
+        "checklist_steps_total": checklist_total,
+        "checklist_steps_done": checklist_done,
     }
