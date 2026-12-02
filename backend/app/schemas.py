@@ -408,6 +408,7 @@ class StuckStudentOut(BaseModel):
     """ANA-003: объяснимые сигналы, что ученику нужна помощь."""
 
     user_id: int
+    student_external_ref: str
     student_full_name: str
     checklist_steps_total: int
     checklist_steps_done: int

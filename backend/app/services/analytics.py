@@ -240,6 +240,7 @@ def stuck_students(db: Session, course_id: int) -> list[dict]:
         if reasons:
             rows.append({
                 "user_id": user.id,
+                "student_external_ref": user.external_ref,
                 "student_full_name": user.full_name,
                 "checklist_steps_total": step_total,
                 "checklist_steps_done": step_done,
