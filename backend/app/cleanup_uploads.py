@@ -47,8 +47,10 @@ def _delete_unreferenced_general_uploads(root: Path, db: Session, retention_days
         return 0
     # Один большой текст со всем содержимым всех версий всех курсов —
     # дешевле, чем по отдельному запросу на каждый файл на диске.
-    rows = db.query(LearningItem.content, LearningItem.description).all()
-    haystack = "\n".join(f"{content or ''}\n{description or ''}" for content, description in rows)
+    rows = db.query(LearningItem.content, LearningItem.description, LearningItem.steps).all()
+    haystack = "\n".join(
+        f"{content or ''}\n{description or ''}\n{steps or ''}" for content, description, steps in rows
+    )
     cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
 
     removed = 0

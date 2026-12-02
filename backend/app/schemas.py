@@ -120,12 +120,24 @@ class CourseDraftStatusOut(BaseModel):
     has_unpublished_changes: bool
 
 
+class SnapAsset(BaseModel):
+    """Downloadable material for a Snap/GDevelop step."""
+
+    id: str
+    kind: str  # sprite | background
+    filename: str
+    url: str
+    content_type: str = "application/octet-stream"
+    size: int = 0
+
+
 class SnapStep(BaseModel):
     """Один этап Snap!-задания — панель Snap! в нём не участвует, она одна
     и статична на весь элемент, листаются только текст слева."""
 
     title: str
     content: str = ""
+    assets: List[SnapAsset] = []
 
 
 class QuizOption(BaseModel):

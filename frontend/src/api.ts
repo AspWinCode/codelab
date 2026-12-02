@@ -57,9 +57,19 @@ export interface Submission {
   created_at: string;
 }
 
+export interface SnapAsset {
+  id: string;
+  kind: 'sprite' | 'background';
+  filename: string;
+  url: string;
+  content_type: string;
+  size: number;
+}
+
 export interface SnapStep {
   title: string;
   content: string;
+  assets?: SnapAsset[];
 }
 
 // Один тип вопроса — несколько правильных ответов (checkbox). У ученика

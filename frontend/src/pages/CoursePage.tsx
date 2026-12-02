@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import { SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { api, LearningItemTree, OgeAttempt, ProblemForStudent, ProjectSubmission, QuizAttempt, RunResult, Submission } from '../api';
+import { api, LearningItemTree, OgeAttempt, ProblemForStudent, ProjectSubmission, QuizAttempt, RunResult, Submission, SnapAsset } from '../api';
 import CodeEditor from '../components/CodeEditor';
 import Layout from '../components/Layout';
 import { FONT_CODE } from '../theme';
@@ -309,6 +309,36 @@ const DEFAULT_PANE_PERCENT = 42;
 const MIN_PANE_PERCENT = 15;
 const MAX_PANE_PERCENT = 85;
 
+function SnapAssets({ assets }: { assets?: SnapAsset[] }) {
+  if (!assets?.length) return null;
+  return (
+    <Box sx={{ mt: 2, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+      <Typography variant="subtitle2" sx={{ mb: 1 }}>Материалы для Snap</Typography>
+      <Stack spacing={1}>
+        {assets.map((asset) => (
+          <Stack key={asset.id} direction="row" spacing={1} alignItems="center">
+            <Box
+              component="img"
+              src={asset.url}
+              alt={asset.filename}
+              sx={{ width: 52, height: 52, objectFit: 'contain', borderRadius: 1, bgcolor: 'action.hover' }}
+            />
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2" noWrap>{asset.filename}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {asset.kind === 'sprite' ? 'Спрайт' : 'Фон'}
+              </Typography>
+            </Box>
+            <Button component="a" href={asset.url} download={asset.filename} size="small" variant="outlined">
+              Скачать
+            </Button>
+          </Stack>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
 function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseId, onCompleted, preview }: {
   item: LearningItemTree; iframeUrl: string; iframeTitle: string; expandLabel: string;
   courseId: number; onCompleted: () => void; preview?: boolean;
@@ -373,6 +403,7 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
             </Typography>
           )}
           <Box className="preview" dangerouslySetInnerHTML={{ __html: renderContentHtml(step?.content || '') }} />
+          <SnapAssets assets={step?.assets} />
         </Box>
         {steps.length > 1 && (
           <Stack direction="row" spacing={1.5} sx={{ p: 2, borderTop: '1px solid', borderColor: 'divider' }}>
