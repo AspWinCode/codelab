@@ -6,6 +6,7 @@ from app.models import (
     CourseVersion,
     Enrollment,
     EnrollmentStatus,
+    ItemCompletion,
     LearningItem,
     LearningItemType,
     ProblemRevision,
@@ -16,7 +17,7 @@ from app.models import (
     Verdict,
 )
 from app.models import OgeAttempt
-from app.services.analytics import course_overview, oge_overview, oge_task_analytics, task_difficulty
+from app.services.analytics import course_overview, oge_overview, oge_task_analytics, stuck_students, task_difficulty
 
 
 def _setup_course(db):
@@ -101,6 +102,31 @@ def test_task_difficulty_ranks_failures_and_attempts(db_session):
     assert row["most_common_failure_verdict"] == "Wrong Answer"  # 2 WA vs 1 RE
 
 
+def test_stuck_students_explains_checklist_and_repeated_failures(db_session):
+    course, problem, item = _setup_course(db_session)
+    item.steps = [{"title": "Шаг 1"}, {"title": "Шаг 2"}]
+    student = _make_student(db_session, "stuck")
+    db_session.add(Enrollment(
+        user_id=student.id, course_id=course.id, course_version_id=course.active_version_id,
+        status=EnrollmentStatus.ACTIVE,
+    ))
+    db_session.add(ItemCompletion(user_id=student.id, item_id=item.id, step_checks=[True, False]))
+    for verdict in (Verdict.WRONG_ANSWER, Verdict.RUNTIME_ERROR):
+        db_session.add(Submission(
+            user_id=student.id, problem_revision_id=problem.id, code="x",
+            status=SubmissionStatus.DONE, verdict=verdict, score=0.0,
+        ))
+    db_session.commit()
+
+    rows = stuck_students(db_session, course.id)
+
+    assert len(rows) == 1
+    assert rows[0]["student_full_name"] == "stuck"
+    assert rows[0]["checklist_steps_done"] == 1
+    assert rows[0]["checklist_steps_total"] == 2
+    assert rows[0]["failed_attempts"] == 2
+    assert "чек-листы: 1/2" in rows[0]["reason"]
+    assert "неудачных попыток: 2" in rows[0]["reason"]
 def _setup_oge_course(db):
     course = Course(title="C-OGE")
     db.add(course)

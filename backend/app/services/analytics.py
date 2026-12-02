@@ -15,8 +15,12 @@ from app.models import (
     LearningItem,
     LearningItemType,
     OgeAttempt,
+    ItemCompletion,
+    ProjectSubmission,
+    ProjectSubmissionStatus,
     Progress,
     Submission,
+    User,
     Verdict,
 )
 
@@ -145,6 +149,106 @@ def task_difficulty(db: Session, course_id: int) -> list[dict]:
             "most_common_failure_verdict": most_common_failure,
         })
     return rows
+
+
+def stuck_students(db: Session, course_id: int) -> list[dict]:
+    """ANA-003: ученики, которым нужна адресная помощь.
+
+    Сигналы намеренно объяснимые для тренера: незакрытые шаги интерактивных
+    заданий, две и более неудачные попытки автопроверки или просроченный
+    курс/проект. В ответе остаётся причина, чтобы из отчёта сразу было понятно,
+    что обсудить с учеником.
+    """
+    course = db.query(Course).filter(Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Курс не найден")
+    if not course.active_version_id:
+        return []
+
+    items = db.query(LearningItem).filter(
+        LearningItem.course_version_id == course.active_version_id,
+        LearningItem.is_archived.is_(False),
+    ).all()
+    checklist_items = [i for i in items if i.steps]
+    project_items = [i for i in items if i.type == LearningItemType.PROJECT]
+    task_problem_ids = [i.problem_revision_id for i in items if i.problem_revision_id]
+
+    enrollments = db.query(Enrollment).filter(
+        Enrollment.course_id == course_id,
+        Enrollment.status == EnrollmentStatus.ACTIVE,
+    ).all()
+    if not enrollments:
+        return []
+    users = {u.id: u for u in db.query(User).filter(User.id.in_([e.user_id for e in enrollments])).all()}
+    completions = db.query(ItemCompletion).filter(
+        ItemCompletion.user_id.in_(users),
+        ItemCompletion.item_id.in_([i.id for i in checklist_items] or [-1]),
+    ).all()
+    completion_by_key = {(c.user_id, c.item_id): c for c in completions}
+    submissions = db.query(Submission).filter(
+        Submission.user_id.in_(users),
+        Submission.problem_revision_id.in_(task_problem_ids or [-1]),
+    ).all()
+    submissions_by_user: dict[int, list[Submission]] = {}
+    for submission in submissions:
+        submissions_by_user.setdefault(submission.user_id, []).append(submission)
+    projects = db.query(ProjectSubmission).filter(
+        ProjectSubmission.user_id.in_(users),
+        ProjectSubmission.learning_item_id.in_([i.id for i in project_items] or [-1]),
+    ).all()
+    projects_by_key: dict[tuple[int, int], list[ProjectSubmission]] = {}
+    for project in projects:
+        projects_by_key.setdefault((project.user_id, project.learning_item_id), []).append(project)
+
+    now = datetime.now(timezone.utc)
+    rows = []
+    for enrollment in enrollments:
+        user = users.get(enrollment.user_id)
+        if not user:
+            continue
+        step_total = sum(len(i.steps or []) for i in checklist_items)
+        step_done = sum(
+            sum(1 for checked in (completion_by_key.get((user.id, item.id)).step_checks or []) if checked)
+            for item in checklist_items if completion_by_key.get((user.id, item.id))
+        )
+        user_submissions = submissions_by_user.get(user.id, [])
+        failed_attempts = sum(1 for s in user_submissions if s.verdict and s.verdict != Verdict.ACCEPTED)
+        activity = [s.created_at for s in user_submissions if s.created_at]
+        activity.extend(c.completed_at for (uid, _), c in completion_by_key.items() if uid == user.id and c.completed_at)
+
+        overdue = False
+        if enrollment.ends_at:
+            end = enrollment.ends_at.replace(tzinfo=timezone.utc) if enrollment.ends_at.tzinfo is None else enrollment.ends_at
+            overdue = end < now
+        for item in project_items:
+            due = item.due_at
+            if not due:
+                continue
+            due = due.replace(tzinfo=timezone.utc) if due.tzinfo is None else due
+            latest = max(projects_by_key.get((user.id, item.id), []), key=lambda p: p.attempt_number, default=None)
+            if due < now and not (latest and latest.status == ProjectSubmissionStatus.ACCEPTED):
+                overdue = True
+                activity.extend(p.created_at for p in projects_by_key.get((user.id, item.id), []) if p.created_at)
+
+        reasons = []
+        if step_total and step_done < step_total:
+            reasons.append(f"чек-листы: {step_done}/{step_total} шагов")
+        if failed_attempts >= 2:
+            reasons.append(f"неудачных попыток: {failed_attempts}")
+        if overdue:
+            reasons.append("просрочен срок")
+        if reasons:
+            rows.append({
+                "user_id": user.id,
+                "student_full_name": user.full_name,
+                "checklist_steps_total": step_total,
+                "checklist_steps_done": step_done,
+                "failed_attempts": failed_attempts,
+                "overdue": overdue,
+                "last_activity_at": max(activity) if activity else None,
+                "reason": "; ".join(reasons),
+            })
+    return sorted(rows, key=lambda row: (not row["overdue"], -row["failed_attempts"], row["student_full_name"]))
 
 
 def _ancestor_title(by_id: dict[int, LearningItem], item_id: int, wanted_type: LearningItemType) -> Optional[str]:

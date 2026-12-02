@@ -404,6 +404,19 @@ class TaskDifficultyOut(BaseModel):
     most_common_failure_verdict: Optional[str]
 
 
+class StuckStudentOut(BaseModel):
+    """ANA-003: объяснимые сигналы, что ученику нужна помощь."""
+
+    user_id: int
+    student_full_name: str
+    checklist_steps_total: int
+    checklist_steps_done: int
+    failed_attempts: int
+    overdue: bool
+    last_activity_at: Optional[datetime]
+    reason: str
+
+
 class OgeTaskAnalyticsOut(BaseModel):
     """ANA-001/002 для ОГЭ: статистика по одному заданию."""
 
@@ -462,6 +475,7 @@ class CourseAnalyticsOut(BaseModel):
     generated_at: datetime  # ANA-005: дата актуальности метрик
     overview: CourseOverviewOut
     tasks: List[TaskDifficultyOut]
+    stuck_students: List[StuckStudentOut]
     oge_overview: OgeOverviewOut
     oge_tasks: List[OgeTaskAnalyticsOut]
 

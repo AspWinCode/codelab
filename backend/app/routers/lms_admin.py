@@ -525,6 +525,7 @@ def get_course_analytics(course_id: int, db: Session = Depends(get_db), staff: U
         generated_at=datetime.now(timezone.utc),
         overview=analytics.course_overview(db, course_id),
         tasks=analytics.task_difficulty(db, course_id),
+        stuck_students=analytics.stuck_students(db, course_id),
         oge_overview=analytics.oge_overview(db, course_id, oge_tasks),
         oge_tasks=oge_tasks,
     )
