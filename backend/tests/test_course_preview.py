@@ -1,8 +1,9 @@
 """Этап 5 (ТЗ): предпросмотр черновика курса «как ученик» — та же сборка
 дерева, что видит студент, но по черновику, и проверка ответов без
 сохранения попытки/прогресса."""
-from app.models import OgeAttempt, QuizAttempt
+from app.models import Course, Enrollment, EnrollmentStatus, ItemCompletion, OgeAttempt, QuizAttempt, LearningItem
 from tests.conftest import as_user, make_user
+from app.services.progress import compute_progress_for_lms
 
 
 def test_preview_tree_shows_draft_in_student_shape(client, db_session):
@@ -91,6 +92,88 @@ def test_short_text_quiz_accepts_normalized_answer_without_leaking_key(client, d
         json={"answers": ["Программа"]},
     )
     assert wrong.json()["score"] == 0.0
+
+
+def test_student_problem_includes_hints_without_reference_solution(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "Курс с подсказкой"}).json()
+    task = client.post(f"/api/courses/{course['id']}/tasks", json={
+        "title": "Задача с подсказкой",
+        "statement": "Напечатайте число",
+        "hints": ["Сначала определите тип данных", "Проверьте формат вывода"],
+        "reference_solution": "print(42)",
+        "tests": [{"input": "", "expected": "42\n"}],
+    }).json()
+
+    student = make_user(db_session, "student", external_ref="student-hints")
+    as_user(client, student)
+    response = client.get(f"/api/courses/problems/{task['id']}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["hints"] == ["Сначала определите тип данных", "Проверьте формат вывода"]
+    assert "reference_solution" not in body
+
+
+def test_step_checks_are_saved_per_student_and_validated(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    student = make_user(db_session, "student", external_ref="student-step-checks")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "Курс с чек-листом"}).json()
+    client.post(f"/api/courses/{course['id']}/items", json={
+        "type": "snap_task", "title": "Собери сцену", "position": 0,
+        "steps": [{"title": "Добавить спрайт", "content": "..."}, {"title": "Запустить", "content": "..."}],
+    })
+    assert client.post(f"/api/courses/{course['id']}/publish").status_code == 200
+    course_row = db_session.query(Course).filter(Course.id == course["id"]).one()
+    published_item = db_session.query(LearningItem).filter(
+        LearningItem.course_version_id == course_row.active_version_id,
+    ).one()
+    db_session.add(Enrollment(
+        user_id=student.id, course_id=course["id"],
+        course_version_id=course_row.active_version_id, status=EnrollmentStatus.ACTIVE,
+    ))
+    db_session.commit()
+
+    as_user(client, student)
+    response = client.get(f"/api/courses/{course['id']}/items/{published_item.id}/step-checks")
+    assert response.json() == {"checks": [False, False]}
+    response = client.put(
+        f"/api/courses/{course['id']}/items/{published_item.id}/step-checks",
+        json={"step_index": 1, "checked": True},
+    )
+    assert response.json() == {"checks": [False, True]}
+    assert db_session.query(ItemCompletion).one().step_checks == [False, True]
+    invalid = client.put(
+        f"/api/courses/{course['id']}/items/{published_item.id}/step-checks",
+        json={"step_index": 2, "checked": True},
+    )
+    assert invalid.status_code == 422
+
+
+def test_lms_progress_includes_checklist_steps_without_code_submissions(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    student = make_user(db_session, "student", external_ref="student-lms-checklist")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "Snap-прогресс"}).json()
+    client.post(f"/api/courses/{course['id']}/items", json={
+        "type": "snap_task", "title": "Мини-игра", "position": 0,
+        "steps": [{"title": "Сцена", "content": "..."}, {"title": "Скрипт", "content": "..."}],
+    })
+    client.post(f"/api/courses/{course['id']}/publish")
+    course_row = db_session.query(Course).filter(Course.id == course["id"]).one()
+    item = db_session.query(LearningItem).filter(LearningItem.course_version_id == course_row.active_version_id).one()
+    db_session.add(Enrollment(
+        user_id=student.id, course_id=course["id"], course_version_id=course_row.active_version_id,
+        status=EnrollmentStatus.ACTIVE,
+    ))
+    db_session.add(ItemCompletion(user_id=student.id, item_id=item.id, step_checks=[True, False]))
+    db_session.commit()
+
+    progress = compute_progress_for_lms(db_session, student)
+    assert progress["checklist_steps_total"] == 2
+    assert progress["checklist_steps_done"] == 1
+    assert progress["courses"][0]["checklist_steps_done"] == 1
 
 
 def test_preview_check_rejects_item_from_another_course(client, db_session):

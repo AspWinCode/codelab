@@ -253,6 +253,7 @@ export interface ProblemForStudent {
   language: string;
   allowed_libraries: string[];
   visible_tests: ProblemTest[];
+  hints: string[];
   template_code: string | null;
   draft_code: string | null;
   // Момент последнего серверного сохранения черновика — используется для
@@ -281,6 +282,12 @@ export const api = {
     request(`/courses/${courseId}/last-position`, { method: 'PUT', body: JSON.stringify({ item_id: itemId }) }),
   completeItem: (courseId: number, itemId: number) =>
     request(`/courses/${courseId}/items/${itemId}/complete`, { method: 'PUT' }),
+  getStepChecks: (courseId: number, itemId: number) =>
+    request<{ checks: boolean[] }>(`/courses/${courseId}/items/${itemId}/step-checks`),
+  updateStepCheck: (courseId: number, itemId: number, stepIndex: number, checked: boolean) =>
+    request<{ checks: boolean[] }>(`/courses/${courseId}/items/${itemId}/step-checks`, {
+      method: 'PUT', body: JSON.stringify({ step_index: stepIndex, checked }),
+    }),
   getItem: (id: number) => request<LearningItem>(`/courses/items/${id}`),
   updateItem: (id: number, patch: Partial<Pick<LearningItem, 'title' | 'content' | 'description'>> & { oge_answer?: string }) =>
     request<LearningItem>(`/courses/items/${id}`, { method: 'PUT', body: JSON.stringify(patch) }),

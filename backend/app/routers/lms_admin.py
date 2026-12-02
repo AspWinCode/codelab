@@ -31,6 +31,7 @@ from app.schemas import (
     CourseArchiveIn,
     CourseCreate,
     CourseOut,
+    CourseReminderIn,
     CourseDraftStatusOut,
     CourseUpdate,
     CourseValidationOut,
@@ -583,6 +584,7 @@ def get_course_analytics(course_id: int, db: Session = Depends(get_db), staff: U
         generated_at=datetime.now(timezone.utc),
         overview=analytics.course_overview(db, course_id),
         tasks=analytics.task_difficulty(db, course_id),
+        stuck_students=analytics.stuck_students(db, course_id),
         oge_overview=analytics.oge_overview(db, course_id, oge_tasks),
         oge_tasks=oge_tasks,
     )
@@ -675,6 +677,21 @@ def remind_project_submission(
         course_admin.ensure_course_owner(course, staff)
 
     project_admin.send_reminder(db, submission_id)
+    return {"ok": True}
+
+
+@router.post("/courses/{course_id}/students/{user_id}/remind")
+def remind_course_student(
+    course_id: int,
+    user_id: int,
+    payload: CourseReminderIn,
+    db: Session = Depends(get_db),
+    staff: User = Depends(resolve_staff_user),
+):
+    course = course_admin.get_course_or_404(db, course_id)
+    if staff.role == "methodist":
+        course_admin.ensure_course_owner(course, staff)
+    project_admin.send_course_reminder(db, course_id, user_id, payload.reason)
     return {"ok": True}
 
 

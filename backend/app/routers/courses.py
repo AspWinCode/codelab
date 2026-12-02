@@ -35,6 +35,8 @@ from app.schemas import (
     OgeAttemptOut,
     RerunSubmissionsIn,
     RerunSubmissionsOut,
+    StepCheckUpdate,
+    StepChecksOut,
 )
 from app.services import course_admin
 from app.services.course_validator import normalize_draft_positions, validate_course_before_publish
@@ -320,6 +322,53 @@ def complete_content_item(
         raise HTTPException(status_code=422, detail="Элемент не относится к назначенной версии курса")
     course_admin.mark_content_item_completed(db, user.id, item)
     return {"ok": True}
+
+
+@router.get("/{course_id}/items/{item_id}/step-checks", response_model=StepChecksOut)
+def get_item_step_checks(
+    course_id: int,
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    enrollment = db.query(Enrollment).filter(
+        Enrollment.user_id == user.id,
+        Enrollment.course_id == course_id,
+        Enrollment.status == EnrollmentStatus.ACTIVE,
+    ).first()
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Вы не записаны на этот курс")
+    course = db.query(Course).filter(Course.id == course_id).first()
+    item = db.query(LearningItem).filter(LearningItem.id == item_id).first()
+    version_id = course.active_version_id if course and course.active_version_id else enrollment.course_version_id
+    if not item or item.course_version_id != version_id:
+        raise HTTPException(status_code=422, detail="Элемент не относится к назначенной версии курса")
+    return StepChecksOut(checks=course_admin.get_step_checks(db, user.id, item))
+
+
+@router.put("/{course_id}/items/{item_id}/step-checks", response_model=StepChecksOut)
+def update_item_step_check(
+    course_id: int,
+    item_id: int,
+    payload: StepCheckUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    enrollment = db.query(Enrollment).filter(
+        Enrollment.user_id == user.id,
+        Enrollment.course_id == course_id,
+        Enrollment.status == EnrollmentStatus.ACTIVE,
+    ).first()
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Вы не записаны на этот курс")
+    course = db.query(Course).filter(Course.id == course_id).first()
+    item = db.query(LearningItem).filter(LearningItem.id == item_id).first()
+    version_id = course.active_version_id if course and course.active_version_id else enrollment.course_version_id
+    if not item or item.course_version_id != version_id:
+        raise HTTPException(status_code=422, detail="Элемент не относится к назначенной версии курса")
+    return StepChecksOut(checks=course_admin.update_step_check(
+        db, user.id, item, payload.step_index, payload.checked,
+    ))
 
 
 @router.put("/{course_id}", response_model=CourseOut)

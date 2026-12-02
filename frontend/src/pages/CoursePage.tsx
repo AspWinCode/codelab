@@ -112,16 +112,19 @@ function SubmissionResultDetails({ s }: { s: Submission }) {
  * на проверку тренеру; "на доработку" не редактирует старую попытку — донос
  * нового файла заводит следующую (см. app/services/project_admin.py в
  * Codelab), поэтому после каждой загрузки состояние перечитывается целиком. */
-function ProjectView({ item, editorUrl, editorTitle }: {
+function ProjectView({ item, editorUrl, editorTitle, editorOrigin, snapBridge }: {
   item: LearningItemTree;
   editorUrl?: string;
   editorTitle?: string;
+  editorOrigin?: string;
+  snapBridge?: boolean;
 }) {
   const [submission, setSubmission] = useState<ProjectSubmission | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<HTMLIFrameElement | null>(null);
 
   const load = async () => {
     try {
@@ -139,6 +142,44 @@ function ProjectView({ item, editorUrl, editorTitle }: {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
+
+  // Snap передаёт XML после нажатия «Сдать проект». Принимаем только
+  // сообщение от доверенного origin и для текущего задания.
+  useEffect(() => {
+    if (!editorOrigin) return;
+    const onMessage = async (event: MessageEvent) => {
+      if (event.origin !== editorOrigin) return;
+      const data = event.data as { type?: string; selector?: string; taskId?: number; xml?: string; response?: string } | null;
+      const isSnapApiResponse = snapBridge && data?.selector === 'getProjectXML' && event.source === editorRef.current?.contentWindow;
+      const isSubmitMessage = data?.type === 'codelab-snap-submit' && data.taskId === item.id && typeof data.xml === 'string';
+      if (!data || (!isSnapApiResponse && !isSubmitMessage)) return;
+      const source = event.source as Window | null;
+      const reply = (ok: boolean, message: string) => {
+        source?.postMessage({ type: 'codelab-snap-submit-result', taskId: item.id, ok, message }, editorOrigin);
+      };
+      const xml = isSnapApiResponse ? data.response : data.xml;
+      if (typeof xml !== 'string' || !xml.trim()) { reply(false, 'Пустой проект — нечего сдавать.'); return; }
+      setUploading(true);
+      setError('');
+      try {
+        await api.uploadProjectFile(item.id, new File([xml], `snap_project_${item.id}.xml`, { type: 'application/xml' }));
+        const fresh = await api.getProjectSubmission(item.id);
+        setSubmission(await api.submitProjectSubmission(fresh.id));
+        reply(true, 'Проект Snap отправлен на проверку тренеру.');
+      } catch (e: any) {
+        setError(e.message);
+        reply(false, e.message || 'Не удалось отправить проект.');
+      } finally { setUploading(false); }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [editorOrigin, item.id, snapBridge]);
+
+  const requestSnapSubmission = () => {
+    if (!editorOrigin || !editorRef.current?.contentWindow || uploading) return;
+    setError('');
+    editorRef.current.contentWindow.postMessage({ selector: 'getProjectXML', params: [] }, editorOrigin);
+  };
 
   const onFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -226,11 +267,18 @@ function ProjectView({ item, editorUrl, editorTitle }: {
       {editorUrl && (
         <Box sx={{ height: 'min(62vh, 720px)', minHeight: 420, mb: 3, border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
           <iframe
+            ref={editorRef}
             src={editorUrl}
             title={editorTitle || 'Редактор проекта'}
             style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
           />
         </Box>
+      )}
+
+      {snapBridge && (
+        <Button variant="contained" color="success" onClick={requestSnapSubmission} disabled={uploading} sx={{ mb: 2 }}>
+          {uploading ? 'Отправляем проект…' : 'Сдать проект из Snap'}
+        </Button>
       )}
 
       <Typography variant="h3" sx={{ mb: 1 }}>Файлы</Typography>
@@ -359,6 +407,8 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
 }) {
   const steps = item.steps || [];
   const [stepIndex, setStepIndex] = useState(0);
+  const [stepChecks, setStepChecks] = useState<boolean[]>([]);
+  const [stepCheckBusy, setStepCheckBusy] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [marking, setMarking] = useState(false);
   // Ширина левой панели (инструкция) в процентах — ученик тянет разделитель,
@@ -370,6 +420,11 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { setStepIndex(0); }, [item.id]);
+
+  useEffect(() => {
+    if (preview || !steps.length) { setStepChecks([]); return; }
+    api.getStepChecks(courseId, item.id).then((result) => setStepChecks(result.checks)).catch(() => setStepChecks([]));
+  }, [courseId, item.id, preview, steps.length]);
 
   useEffect(() => {
     if (!isDragging) return;
@@ -418,6 +473,27 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
           )}
           <Box className="preview" dangerouslySetInnerHTML={{ __html: renderContentHtml(step?.content || '') }} />
           <SnapAssets assets={step?.assets} />
+          {steps.length > 0 && (
+            <Box sx={{ mt: 2, p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+              <Typography variant="subtitle2" sx={{ mb: 0.75 }}>Чек-лист выполнения</Typography>
+              <Stack spacing={0.25}>
+                {steps.map((stepItem, index) => (
+                  <FormControlLabel
+                    key={index}
+                    control={<Checkbox size="small" checked={Boolean(stepChecks[index])} disabled={preview || stepCheckBusy === index}
+                      onChange={async (event) => {
+                        setStepCheckBusy(index);
+                        try {
+                          const result = await api.updateStepCheck(courseId, item.id, index, event.target.checked);
+                          setStepChecks(result.checks);
+                        } finally { setStepCheckBusy(null); }
+                      }} />}
+                    label={stepItem.title || `Шаг ${index + 1}`}
+                  />
+                ))}
+              </Stack>
+            </Box>
+          )}
         </Box>
         {steps.length > 1 && (
           <Stack direction="row" spacing={1.5} sx={{ p: 2, borderTop: '1px solid', borderColor: 'divider' }}>
@@ -1110,6 +1186,22 @@ function VerdictChip({ verdict, score }: { verdict: string | null; score: number
   return <Chip size="small" color={color} label={score !== null ? `${verdict} · ${score}` : verdict} />;
 }
 
+function SubmissionNextAction({ submission }: { submission: Submission }) {
+  if (submission.verdict === 'Accepted') {
+    return <Alert severity="success" sx={{ mt: 1 }}>Задача решена. Перейдите к следующему элементу курса.</Alert>;
+  }
+  if (submission.verdict === 'Wrong Answer') {
+    return <Alert severity="warning" sx={{ mt: 1 }}>Сравните блоки «Ваш вывод» и «Должно быть», затем проверьте граничные случаи.</Alert>;
+  }
+  if (submission.verdict === 'Time Limit Exceeded') {
+    return <Alert severity="warning" sx={{ mt: 1 }}>Проверьте циклы и повторные вычисления: программа не уложилась в ограничение времени.</Alert>;
+  }
+  if (submission.verdict === 'Runtime Error' || submission.stderr) {
+    return <Alert severity="info" sx={{ mt: 1 }}>Прочитайте сообщение об ошибке и проверьте строку, на которую указывает трассировка.</Alert>;
+  }
+  return null;
+}
+
 /** STU-002: структура курса, статусы элементов, доступность заблокированных
  * (LMS-004). STU-004: история попыток по выбранной задаче. STU-005: последняя
  * открытая позиция сохраняется на сервере и подставляется через ?item=.
@@ -1509,6 +1601,8 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               item={selected}
               editorUrl={SNAP_URL}
               editorTitle="Snap!"
+              editorOrigin={new URL(SNAP_URL).origin}
+              snapBridge
             />
           ) : selected && selected.type === 'oge_task' ? (
             <OgeTaskView
@@ -1599,6 +1693,16 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                 {problem && (
                   <Box sx={{ mb: 2.5, ...NO_COPY_SX }} onCopy={blockCopy} onContextMenu={blockCopy}>
                     <Box className="preview" dangerouslySetInnerHTML={{ __html: renderContentHtml(problem.statement) }} />
+                    {problem.hints?.length > 0 && (
+                      <Box sx={{ mt: 1.5, p: 1.5, border: '1px solid', borderColor: 'warning.light', borderRadius: 2, bgcolor: 'warning.50' }}>
+                        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Подсказки</Typography>
+                        <Stack spacing={0.75}>
+                          {problem.hints.map((hint, i) => (
+                            <Typography key={i} variant="body2"><strong>{i + 1}.</strong> {hint}</Typography>
+                          ))}
+                        </Stack>
+                      </Box>
+                    )}
                     {(problem.input_format || problem.output_format) && (
                       <Stack direction="row" spacing={3} sx={{ mt: 1.5 }}>
                         {problem.input_format && (
@@ -1693,6 +1797,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                         : <VerdictChip verdict={submission.verdict} score={submission.score} />}
                     </Stack>
                     {TERMINAL_STATUSES.has(submission.status) && <SubmissionResultDetails s={submission} />}
+                    {TERMINAL_STATUSES.has(submission.status) && <SubmissionNextAction submission={submission} />}
                   </Box>
                 )}
 

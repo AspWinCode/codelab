@@ -33,6 +33,8 @@ class ProblemRevisionCreate(BaseModel):
     checker: str = "exact"
     max_attempts: Optional[int] = None
     scoring_policy: str = "best"
+    # Подсказки выдаются ученику отдельными уровнями, без эталонного решения.
+    hints: List[str] = []
 
     @field_validator("language")
     @classmethod
@@ -74,6 +76,7 @@ class ProblemRevisionStudentOut(BaseModel):
     language: str
     allowed_libraries: List[str]
     visible_tests: List[ProblemTestOut]
+    hints: List[str] = []
     template_code: Optional[str]
     # IDE-002: последний код ученика по ЭТОЙ задаче — фронт подставляет его в
     # редактор при открытии, а не то, что осталось в редакторе от предыдущей.
@@ -365,6 +368,15 @@ class LastPositionIn(BaseModel):
     item_id: int
 
 
+class StepCheckUpdate(BaseModel):
+    step_index: int
+    checked: bool
+
+
+class StepChecksOut(BaseModel):
+    checks: List[bool]
+
+
 class CourseOverviewOut(BaseModel):
     """ANA-001: агрегированные метрики курса."""
 
@@ -390,6 +402,20 @@ class TaskDifficultyOut(BaseModel):
     failure_rate_percent: float
     avg_attempts_to_solve: Optional[float]
     most_common_failure_verdict: Optional[str]
+
+
+class StuckStudentOut(BaseModel):
+    """ANA-003: объяснимые сигналы, что ученику нужна помощь."""
+
+    user_id: int
+    student_external_ref: str
+    student_full_name: str
+    checklist_steps_total: int
+    checklist_steps_done: int
+    failed_attempts: int
+    overdue: bool
+    last_activity_at: Optional[datetime]
+    reason: str
 
 
 class OgeTaskAnalyticsOut(BaseModel):
@@ -450,6 +476,7 @@ class CourseAnalyticsOut(BaseModel):
     generated_at: datetime  # ANA-005: дата актуальности метрик
     overview: CourseOverviewOut
     tasks: List[TaskDifficultyOut]
+    stuck_students: List[StuckStudentOut]
     oge_overview: OgeOverviewOut
     oge_tasks: List[OgeTaskAnalyticsOut]
 
@@ -701,6 +728,7 @@ class ProjectReviewIn(BaseModel):
     score: Optional[float] = None
     comment: str
 
+
     @field_validator("decision")
     @classmethod
     def _decision_must_be_known(cls, value: str) -> str:
@@ -720,6 +748,10 @@ class ProjectReviewIn(BaseModel):
         if self.decision == "accepted" and self.score is None:
             raise ValueError("При принятии работы нужно поставить оценку")
         return self
+
+
+class CourseReminderIn(BaseModel):
+    reason: Optional[str] = None
 
 
 class EnvironmentOut(BaseModel):

@@ -1,5 +1,6 @@
-from app.models import Course, Enrollment, LearningItem, LearningItemType, Submission, User, Verdict
+from app.models import Course, Enrollment, ItemCompletion, LearningItem, LearningItemType, Submission, User, Verdict
 from sqlalchemy.orm import Session
+from app.services.progress_calc import is_item_passed
 
 
 def compute_progress_for_lms(db: Session, user: User) -> dict:
@@ -11,7 +12,8 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
         .order_by(Submission.created_at.desc())
         .all()
     )
-    if not submissions:
+    enrollments = db.query(Enrollment).filter(Enrollment.user_id == user.id).all()
+    if not submissions and not enrollments:
         return None
 
     accepted_by_problem: dict[int, Submission] = {}
@@ -24,7 +26,8 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
     # Прогресс считается по версии курса, зафиксированной в назначении
     # (MGR-003) — правки черновика после публикации на неё не влияют (STU-003).
     courses = []
-    enrollments = db.query(Enrollment).filter(Enrollment.user_id == user.id).all()
+    checklist_total = 0
+    checklist_done = 0
     for enrollment in enrollments:
         version_id = enrollment.course_version_id
         if not version_id:
@@ -37,8 +40,82 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             .filter(LearningItem.course_version_id == version_id, LearningItem.type == LearningItemType.TASK)
             .all()
         )
-        if not task_items:
+        interactive_items = (
+            db.query(LearningItem)
+            .filter(
+                LearningItem.course_version_id == version_id,
+                LearningItem.type.in_((LearningItemType.SNAP_TASK, LearningItemType.GDEVELOP_TASK, LearningItemType.TURTLE_TASK)),
+            )
+            .all()
+        )
+        if not task_items and not interactive_items:
             continue
+        course_checklist_total = sum(len(item.steps or []) for item in interactive_items)
+        completion_rows = db.query(ItemCompletion).filter(
+            ItemCompletion.user_id == user.id,
+            ItemCompletion.item_id.in_([item.id for item in interactive_items]),
+        ).all() if interactive_items else []
+        course_checklist_done = sum(
+            sum(1 for checked in (row.step_checks or []) if checked)
+            for row in completion_rows
+        )
+        checklist_total += course_checklist_total
+        checklist_done += course_checklist_done
+        item_details = []
+        course_items = (
+            db.query(LearningItem)
+            .filter(LearningItem.course_version_id == version_id)
+            .order_by(LearningItem.position.asc(), LearningItem.id.asc())
+            .all()
+        )
+        for item in course_items:
+            if item.type in (LearningItemType.MODULE, LearningItemType.SUBMODULE, LearningItemType.TOPIC, LearningItemType.SUBTOPIC):
+                continue
+            attempts = 0
+            last_verdict = None
+            last_score = None
+            if item.type == LearningItemType.TASK and item.problem_revision_id:
+                task_submissions = db.query(Submission).filter(
+                    Submission.user_id == user.id,
+                    Submission.problem_revision_id == item.problem_revision_id,
+                ).order_by(Submission.created_at.desc()).all()
+                attempts = len(task_submissions)
+                if task_submissions:
+                    last_verdict = task_submissions[0].verdict.value if task_submissions[0].verdict else None
+                    last_score = task_submissions[0].score
+            elif item.type == LearningItemType.QUIZ:
+                quiz_attempts = db.query(QuizAttempt).filter(
+                    QuizAttempt.user_id == user.id, QuizAttempt.item_id == item.id,
+                ).order_by(QuizAttempt.created_at.desc()).all()
+                attempts = len(quiz_attempts)
+                if quiz_attempts:
+                    last_score = quiz_attempts[0].score
+            elif item.type == LearningItemType.PROJECT:
+                project_attempts = db.query(ProjectSubmission).filter(
+                    ProjectSubmission.user_id == user.id, ProjectSubmission.learning_item_id == item.id,
+                ).order_by(ProjectSubmission.created_at.desc()).all()
+                attempts = len(project_attempts)
+                if project_attempts:
+                    last_verdict = project_attempts[0].status.value
+                    last_score = project_attempts[0].score
+            checks = []
+            if item.steps:
+                row = db.query(ItemCompletion).filter(
+                    ItemCompletion.user_id == user.id, ItemCompletion.item_id == item.id,
+                ).first()
+                checks = [bool(value) for value in ((row.step_checks if row else []) or [])]
+            if attempts or item.steps:
+                item_details.append({
+                    "item_id": item.id,
+                    "title": item.title,
+                    "type": item.type.value,
+                    "completed": bool(is_item_passed(db, user.id, item)),
+                    "attempts": attempts,
+                    "step_checks": checks,
+                    "step_total": len(item.steps or []),
+                    "last_verdict": last_verdict,
+                    "last_score": last_score,
+                })
         problem_ids = {item.problem_revision_id for item in task_items if item.problem_revision_id}
         solved = problem_ids & accepted_by_problem.keys()
         courses.append({
@@ -47,6 +124,9 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             "tasks_total": len(problem_ids),
             "tasks_solved": len(solved),
             "points": int(sum(accepted_by_problem[pid].score or 0 for pid in solved)),
+            "checklist_steps_total": course_checklist_total,
+            "checklist_steps_done": course_checklist_done,
+            "items": item_details,
         })
 
     recent = [
@@ -65,4 +145,6 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
         "rank_name": None,
         "courses": courses,
         "recent_submissions": recent,
+        "checklist_steps_total": checklist_total,
+        "checklist_steps_done": checklist_done,
     }

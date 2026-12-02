@@ -364,6 +364,33 @@ def mark_content_item_completed(db: Session, user_id: int, item: LearningItem) -
         db.commit()
 
 
+def get_step_checks(db: Session, user_id: int, item: LearningItem) -> list[bool]:
+    """Возвращает чек-лист ровно длины steps, не доверяя данным клиента."""
+    steps = item.steps or []
+    row = db.query(ItemCompletion).filter(
+        ItemCompletion.user_id == user_id, ItemCompletion.item_id == item.id,
+    ).first()
+    saved = row.step_checks if row and isinstance(row.step_checks, list) else []
+    return [bool(saved[i]) if i < len(saved) else False for i in range(len(steps))]
+
+
+def update_step_check(db: Session, user_id: int, item: LearningItem, step_index: int, checked: bool) -> list[bool]:
+    if not item.steps or step_index < 0 or step_index >= len(item.steps):
+        raise HTTPException(status_code=422, detail="Недопустимый номер шага")
+    row = db.query(ItemCompletion).filter(
+        ItemCompletion.user_id == user_id, ItemCompletion.item_id == item.id,
+    ).first()
+    if not row:
+        row = ItemCompletion(user_id=user_id, item_id=item.id, step_checks=[])
+        db.add(row)
+        db.flush()
+    checks = get_step_checks(db, user_id, item)
+    checks[step_index] = checked
+    row.step_checks = checks
+    db.commit()
+    return checks
+
+
 def create_course(db: Session, payload: CourseCreate, created_by_id: int | None) -> Course:
     course = Course(title=payload.title, slug=payload.slug, description=payload.description, created_by_id=created_by_id)
     db.add(course)
@@ -498,6 +525,7 @@ def to_student_problem_out(db: Session, task: ProblemRevision, user: User) -> Pr
         language=task.language,
         allowed_libraries=task.allowed_libraries,
         visible_tests=visible,
+        hints=[str(h) for h in (task.hints or []) if str(h).strip()],
         template_code=task.template_code,
         draft_code=draft.code if draft else None,
         draft_updated_at=draft.updated_at if draft else None,
