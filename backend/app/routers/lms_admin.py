@@ -10,6 +10,8 @@
 learning-portal-main — менять пути и подпись запроса только синхронно с той
 стороной.
 """
+import json
+
 from fastapi import APIRouter, Depends, File as FastAPIFile, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -36,6 +38,8 @@ from app.schemas import (
     ImportPreviewOut,
     ImportResultOut,
     ImportRowOut,
+    PackageImportPreviewOut,
+    PackageImportResultOut,
     LearningItemArchiveIn,
     LearningItemCreate,
     LearningItemOut,
@@ -63,6 +67,7 @@ from app.services.task_import import import_tasks, mark_duplicates, parse_import
 from app.services.environments import list_environments
 from app.services.progress_calc import apply_manual_grade
 from app.services.project_files import project_file_path
+from app.services.package_import import import_package, validate_package
 from app.services.uploads import save_upload
 
 router = APIRouter()
@@ -189,6 +194,59 @@ async def create_item(
     result = course_admin.create_item(db, course_id, payload)
     if publish:
         return await course_admin.auto_publish_item(db, course_id, result.id, actor_id=staff.id)
+    return result
+
+
+async def _read_package(package: UploadFile) -> dict:
+    if not (package.filename or "").lower().endswith(".json"):
+        raise HTTPException(status_code=422, detail="Пакет должен быть JSON-файлом")
+    try:
+        data = json.loads((await package.read()).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("корневой объект пакета должен быть JSON-объектом")
+        return data
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Некорректный JSON-пакет: {exc}") from exc
+
+
+@router.post("/courses/{course_id}/import-package/preview", response_model=PackageImportPreviewOut)
+async def preview_import_package(
+    course_id: int,
+    package: UploadFile = FastAPIFile(...),
+    assets: list[UploadFile] = FastAPIFile(default=[]),
+    db: Session = Depends(get_db),
+    staff: User = Depends(resolve_staff_user),
+):
+    """Проверяет пакет и ассеты без создания элементов и без загрузки файлов."""
+    course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
+    data = await _read_package(package)
+    return validate_package(data, [asset.filename or "" for asset in assets])
+
+
+@router.post("/courses/{course_id}/import-package", response_model=PackageImportResultOut)
+async def do_import_package(
+    course_id: int,
+    package: UploadFile = FastAPIFile(...),
+    assets: list[UploadFile] = FastAPIFile(default=[]),
+    publish: bool = Query(False),
+    db: Session = Depends(get_db),
+    staff: User = Depends(resolve_staff_user),
+):
+    """Создаёт пакет в черновике курса. Публикация выполняется только при
+    явном publish=true и после общей проверки курса."""
+    course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
+    data = await _read_package(package)
+    result = await import_package(db, course_id, data, assets)
+    if publish:
+        errors = validate_course_before_publish(db, course_id)
+        if errors:
+            raise HTTPException(
+                status_code=422,
+                detail={"valid": False, "errors": [error.__dict__ for error in errors], "import_result": result.model_dump()},
+            )
+        from app.services.course_admin import publish_course
+        await publish_course(db, course_id, actor_id=staff.id)
+        result.published = True
     return result
 
 

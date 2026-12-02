@@ -266,6 +266,8 @@ API — `/api/lms-admin/*` (`app/routers/lms_admin.py`), вызываемый б
 | `POST /api/lms-admin/courses/{id}/items`, `PUT/DELETE /api/lms-admin/items/{id}` | дерево курса (удаление — каскадно всё поддерево) |
 | `PUT /api/lms-admin/items/{id}/archive` | архивация/разархивация узла — каскадно на поддерево |
 | `POST /api/lms-admin/uploads` | изображения из rich-text редактора (EDT-002/008) |
+| `POST /api/lms-admin/courses/{id}/import-package/preview` | проверка JSON-пакета курса и приложенных ассетов без создания элементов |
+| `POST /api/lms-admin/courses/{id}/import-package` | создание пакета в черновике; `publish=true` — публикация после общей валидации |
 | `GET /api/lms-admin/courses/{id}/tree` | черновик курса (рабочая версия методиста) |
 | `POST /api/lms-admin/courses/{id}/publish`, `.../unpublish` | публикация версии |
 | `GET /api/lms-admin/courses/{id}/submissions` | посылки учеников по курсу (TCH-001/003) |
@@ -274,6 +276,18 @@ API — `/api/lms-admin/*` (`app/routers/lms_admin.py`), вызываемый б
 | `GET /api/lms-admin/courses/{id}/analytics` | агрегаты курса + рейтинг задач по сложности (ANA-001/002/005) |
 | `GET /api/lms-admin/admin/status` | эксплуатационный статус, только admin (ADM-004) |
 | `GET /api/lms-admin/admin/users`, `PUT .../{id}/block`, `POST .../{id}/terminate-sessions`, `GET .../{id}/login-history` | блокировка/сессии/история входов, только admin (IAM-004) |
+
+Для ручного импорта подготовлен безопасный CLI-скрипт `scripts/import_package.py`.
+По умолчанию он выполняет только preview:
+
+```bash
+python scripts/import_package.py --course-id 42 \
+  --package content/module-01-snap.json \
+  --assets-dir . --staff-ref lp-user-42 --staff-name "Методист"
+```
+
+Для создания черновика добавляется `--execute`, для публикации — `--publish`.
+Скрипт читает `SSO_KODEX_SHARED_SECRET` из переменной окружения или `.env`.
 
 Каждый запрос несёт `staff_external_ref`/`staff_full_name`/`staff_role`
 (query-параметры) и подпись `X-LP-Signature = HMAC(staff_external_ref, secret)`

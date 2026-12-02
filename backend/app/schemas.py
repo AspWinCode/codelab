@@ -841,3 +841,26 @@ class ImportResultOut(BaseModel):
     skipped_duplicate: int
     total_rows: int
     published: bool
+
+
+class PackageImportPreviewOut(BaseModel):
+    valid: bool
+    course_title: str
+    module_title: str
+    nodes: int
+    lessons: int
+    lectures: int
+    quizzes: int
+    snap_tasks: int
+    assets: int
+    missing_assets: List[str] = []
+    errors: List[str] = []
+    warnings: List[str] = []
+
+
+class PackageImportResultOut(BaseModel):
+    course_id: int
+    created_items: int
+    uploaded_assets: int
+    asset_urls: dict[str, str]
+    published: bool
