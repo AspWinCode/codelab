@@ -112,7 +112,11 @@ function SubmissionResultDetails({ s }: { s: Submission }) {
  * на проверку тренеру; "на доработку" не редактирует старую попытку — донос
  * нового файла заводит следующую (см. app/services/project_admin.py в
  * Codelab), поэтому после каждой загрузки состояние перечитывается целиком. */
-function ProjectView({ item }: { item: LearningItemTree }) {
+function ProjectView({ item, editorUrl, editorTitle }: {
+  item: LearningItemTree;
+  editorUrl?: string;
+  editorTitle?: string;
+}) {
   const [submission, setSubmission] = useState<ProjectSubmission | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -217,6 +221,16 @@ function ProjectView({ item }: { item: LearningItemTree }) {
         <Alert severity="warning" sx={{ mb: 2 }}>
           Тренер вернул работу на доработку. Прикрепите исправленный файл — это создаст новую попытку.
         </Alert>
+      )}
+
+      {editorUrl && (
+        <Box sx={{ height: 'min(62vh, 720px)', minHeight: 420, mb: 3, border: '1px solid', borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+          <iframe
+            src={editorUrl}
+            title={editorTitle || 'Редактор проекта'}
+            style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
+          />
+        </Box>
       )}
 
       <Typography variant="h3" sx={{ mb: 1 }}>Файлы</Typography>
@@ -1478,6 +1492,13 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
             />
           ) : selected && selected.type === 'project' && selected.embed_editor === 'turtle' && !preview ? (
             <TurtleProjectView key={selected.id} item={selected} />
+          ) : selected && selected.type === 'project' && selected.embed_editor === 'snap' && !preview ? (
+            <ProjectView
+              key={selected.id}
+              item={selected}
+              editorUrl={SNAP_URL}
+              editorTitle="Snap!"
+            />
           ) : selected && selected.type === 'oge_task' ? (
             <OgeTaskView
               key={selected.id}

@@ -35,7 +35,7 @@ def _staff_headers(external_ref="lp-user-1"):
     return {"X-LP-Signature": _sig(external_ref)}
 
 
-def _make_published_project(db, due_at=None):
+def _make_published_project(db, due_at=None, embed_editor=None):
     course = Course(title="Курс с проектом")
     db.add(course)
     db.flush()
@@ -44,7 +44,11 @@ def _make_published_project(db, due_at=None):
     db.flush()
     course.active_version_id = version.id
     item = LearningItem(
-        course_version_id=version.id, type=LearningItemType.PROJECT, title="Итоговый проект", due_at=due_at,
+        course_version_id=version.id,
+        type=LearningItemType.PROJECT,
+        title="Итоговый проект",
+        due_at=due_at,
+        embed_editor=embed_editor,
     )
     db.add(item)
     db.commit()
@@ -85,6 +89,31 @@ def test_student_can_attach_file_submit_and_not_edit_after(client, db_session):
         files={"file": ("extra.py", io.BytesIO(b"x"), "text/x-python")},
     )
     assert again.status_code == 409
+
+
+def test_snap_project_exposes_editor_and_accepts_xml_submission(client, db_session):
+    course, version, item = _make_published_project(db_session, embed_editor="snap")
+    student = make_user(db_session, "student", "lp-snap-project-1")
+    _enroll(db_session, student, course, version)
+    as_user(client, student)
+
+    tree = client.get(f"/api/courses/{course.id}/tree")
+    assert tree.status_code == 200
+    assert tree.json()[0]["embed_editor"] == "snap"
+
+    submission = client.get(f"/api/projects/items/{item.id}/submission")
+    assert submission.status_code == 200
+
+    upload = client.post(
+        f"/api/projects/items/{item.id}/files",
+        files={"file": ("secret-door.xml", io.BytesIO(b"<project></project>"), "application/xml")},
+    )
+    assert upload.status_code == 201
+    assert upload.json()["original_filename"] == "secret-door.xml"
+
+    submitted = client.post(f"/api/projects/submissions/{submission.json()['id']}/submit")
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "submitted"
 
 
 def test_student_sees_attached_files_after_reloading_submission(client, db_session):
