@@ -59,6 +59,40 @@ def test_preview_check_quiz_does_not_create_attempt(client, db_session):
     assert db_session.query(QuizAttempt).count() == 0
 
 
+def test_short_text_quiz_accepts_normalized_answer_without_leaking_key(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "C"}).json()
+
+    item = client.post(f"/api/courses/{course['id']}/items", json={
+        "type": "quiz", "title": "Выходной билет",
+        "quiz_questions": [{
+            "text": "Как называется последовательность команд?",
+            "kind": "short_text",
+            "accepted_answers": ["Алгоритм"],
+        }],
+    }).json()
+
+    # В student-дереве эталон ответа не раскрывается.
+    preview_tree = client.get(f"/api/courses/{course['id']}/preview-tree").json()
+    question = preview_tree[0]["quiz_questions"][0]
+    assert question["accepted_answers"] == []
+
+    # Для короткого ответа не важны регистр и пробелы по умолчанию.
+    preview = client.post(
+        f"/api/courses/{course['id']}/quiz/{item['id']}/preview-check",
+        json={"answers": [" а л г о р и т м "]},
+    )
+    assert preview.status_code == 200
+    assert preview.json()["score"] == 100.0
+
+    wrong = client.post(
+        f"/api/courses/{course['id']}/quiz/{item['id']}/preview-check",
+        json={"answers": ["Программа"]},
+    )
+    assert wrong.json()["score"] == 0.0
+
+
 def test_preview_check_rejects_item_from_another_course(client, db_session):
     methodist = make_user(db_session, "methodist")
     other = make_user(db_session, "methodist", external_ref="lp-other")

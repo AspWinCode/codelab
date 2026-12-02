@@ -146,18 +146,19 @@ class QuizOption(BaseModel):
 
 
 class QuizQuestion(BaseModel):
-    """Один тип вопроса — несколько правильных ответов (checkbox). Живёт
-    прямо на элементе дерева (LearningItem.quiz_questions), не в отдельном
-    банке — вопросы между тестами не переиспользуются."""
+    """Вопрос теста: выбор вариантов или короткий текстовый ответ."""
 
     text: str
     options: List[QuizOption] = []
+    kind: str = "choice"  # choice | short_text
+    accepted_answers: List[str] = []
+    case_sensitive: bool = False
+    ignore_spaces: bool = True
 
 
 class QuizAttemptCreate(BaseModel):
-    # answers[i] — индексы отмеченных учеником вариантов вопроса №i, в
-    # порядке item.quiz_questions на момент отправки попытки.
-    answers: List[List[int]]
+    # Для choice answers[i] — индексы вариантов, для short_text — строка.
+    answers: List[Any]
 
 
 class QuizAttemptOut(BaseModel):
@@ -181,7 +182,7 @@ class OgePreviewCheckOut(BaseModel):
 
 
 class QuizPreviewCheckIn(BaseModel):
-    answers: List[List[int]]
+    answers: List[Any]
 
 
 class QuizPreviewCheckOut(BaseModel):

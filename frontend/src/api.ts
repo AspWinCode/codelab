@@ -83,6 +83,10 @@ export interface QuizOption {
 export interface QuizQuestion {
   text: string;
   options: QuizOption[];
+  kind?: 'choice' | 'short_text';
+  accepted_answers?: string[];
+  case_sensitive?: boolean;
+  ignore_spaces?: boolean;
 }
 
 export interface QuizAttempt {
@@ -269,7 +273,7 @@ export const api = {
     request<{ is_correct: boolean }>(`/courses/${courseId}/oge/${itemId}/preview-check`, {
       method: 'POST', body: JSON.stringify({ answer }),
     }),
-  previewCheckQuiz: (courseId: number, itemId: number, answers: number[][]) =>
+  previewCheckQuiz: (courseId: number, itemId: number, answers: unknown[]) =>
     request<{ score: number }>(`/courses/${courseId}/quiz/${itemId}/preview-check`, {
       method: 'POST', body: JSON.stringify({ answers }),
     }),
@@ -290,7 +294,7 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ problem_revision_id, code }),
     }),
-  submitQuizAttempt: (itemId: number, answers: number[][]) =>
+  submitQuizAttempt: (itemId: number, answers: unknown[]) =>
     request<QuizAttempt>(`/courses/quizzes/${itemId}/attempts`, { method: 'POST', body: JSON.stringify({ answers }) }),
   myQuizAttempts: (itemId: number) => request<QuizAttempt[]>(`/courses/quizzes/${itemId}/attempts`),
   submitOgeAttempt: async (itemId: number, answer: string, file?: File | null): Promise<OgeAttempt> => {

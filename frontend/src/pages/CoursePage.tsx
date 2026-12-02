@@ -629,6 +629,7 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
 }) {
   const questions = item.quiz_questions || [];
   const [selected, setSelected] = useState<Set<number>[]>(() => questions.map(() => new Set()));
+  const [textAnswers, setTextAnswers] = useState<string[]>(() => questions.map(() => ''));
   const [result, setResult] = useState<{ score: number; correct_answer?: string | null; explanation?: string | null } | null>(null);
   const [lastAttempt, setLastAttempt] = useState<QuizAttempt | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -656,7 +657,7 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
     setSubmitting(true);
     setError('');
     try {
-      const answers = selected.map((s) => Array.from(s));
+      const answers = questions.map((q, qi) => q.kind === 'short_text' ? (textAnswers[qi] || '') : Array.from(selected[qi] || []));
       if (preview) {
         setResult(await api.previewCheckQuiz(courseId, item.id, answers));
       } else {
@@ -693,15 +694,25 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
         {questions.map((q, qi) => (
           <Paper key={qi} variant="outlined" sx={{ p: 2 }}>
             <Typography sx={{ mb: 1 }}>{qi + 1}. {q.text}</Typography>
-            <FormGroup>
-              {q.options.map((opt, oi) => (
-                <FormControlLabel
-                  key={oi}
-                  control={<Checkbox checked={selected[qi]?.has(oi) ?? false} onChange={() => toggleOption(qi, oi)} />}
-                  label={opt.text}
-                />
-              ))}
-            </FormGroup>
+            {q.kind === 'short_text' ? (
+              <TextField
+                fullWidth
+                size="small"
+                label="Ваш ответ"
+                value={textAnswers[qi] || ''}
+                onChange={(e) => setTextAnswers((prev) => prev.map((value, i) => i === qi ? e.target.value : value))}
+              />
+            ) : (
+              <FormGroup>
+                {q.options.map((opt, oi) => (
+                  <FormControlLabel
+                    key={oi}
+                    control={<Checkbox checked={selected[qi]?.has(oi) ?? false} onChange={() => toggleOption(qi, oi)} />}
+                    label={opt.text}
+                  />
+                ))}
+              </FormGroup>
+            )}
           </Paper>
         ))}
       </Stack>

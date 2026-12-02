@@ -233,6 +233,7 @@ def _strip_quiz_answers(nodes: list[LearningItemTree]) -> None:
             for q in node.quiz_questions:
                 for opt in q.options:
                     opt.correct = False
+                q.accepted_answers = []
         node.oge_answer = None
         _strip_quiz_answers(node.children)
 
@@ -321,7 +322,7 @@ def preview_check_oge_answer(db: Session, course_id: int, item_id: int, answer: 
     return check_oge_answer(item.oge_answer or {}, str(answer))
 
 
-def preview_check_quiz_answer(db: Session, course_id: int, item_id: int, answers: list[list[int]]) -> float:
+def preview_check_quiz_answer(db: Session, course_id: int, item_id: int, answers: list[object]) -> float:
     """Проверка теста для предпросмотра — НИЧЕГО не пишет в базу, в отличие
     от submit_quiz_attempt."""
     item = _get_draft_item_for_preview(db, course_id, item_id)
@@ -503,7 +504,7 @@ def to_student_problem_out(db: Session, task: ProblemRevision, user: User) -> Pr
     )
 
 
-def _score_quiz_attempt(questions: list[dict], answers: list[list[int]]) -> float:
+def _score_quiz_attempt(questions: list[dict], answers: list[object]) -> float:
     """Вопрос засчитан, только если отмечено ровно множество правильных
     вариантов — не больше и не меньше (иначе можно набрать балл, отметив
     вообще все варианты). Итог — % полностью верно отвеченных вопросов."""
@@ -511,14 +512,27 @@ def _score_quiz_attempt(questions: list[dict], answers: list[list[int]]) -> floa
         return 0.0
     correct_count = 0
     for i, q in enumerate(questions):
-        correct_indices = {j for j, opt in enumerate(q.get("options") or []) if opt.get("correct")}
-        selected_indices = set(answers[i]) if i < len(answers) else set()
-        if selected_indices == correct_indices:
+        if q.get("kind", "choice") == "short_text":
+            actual = str(answers[i] if i < len(answers) else "").strip()
+            accepted = [str(value).strip() for value in (q.get("accepted_answers") or [])]
+            if not q.get("case_sensitive"):
+                actual = actual.casefold()
+                accepted = [value.casefold() for value in accepted]
+            if q.get("ignore_spaces", True):
+                actual = "".join(actual.split())
+                accepted = ["".join(value.split()) for value in accepted]
+            is_correct = bool(actual) and actual in accepted
+        else:
+            correct_indices = {j for j, opt in enumerate(q.get("options") or []) if opt.get("correct")}
+            selected = answers[i] if i < len(answers) and isinstance(answers[i], list) else []
+            selected_indices = set(selected)
+            is_correct = selected_indices == correct_indices
+        if is_correct:
             correct_count += 1
     return round(100 * correct_count / len(questions), 2)
 
 
-def submit_quiz_attempt(db: Session, item_id: int, user_id: int, answers: list[list[int]]) -> QuizAttempt:
+def submit_quiz_attempt(db: Session, item_id: int, user_id: int, answers: list[object]) -> QuizAttempt:
     item = db.query(LearningItem).filter(LearningItem.id == item_id).first()
     if not item or item.type != LearningItemType.QUIZ:
         raise HTTPException(status_code=404, detail="Тест не найден")
