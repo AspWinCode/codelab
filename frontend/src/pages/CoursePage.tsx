@@ -112,10 +112,11 @@ function SubmissionResultDetails({ s }: { s: Submission }) {
  * на проверку тренеру; "на доработку" не редактирует старую попытку — донос
  * нового файла заводит следующую (см. app/services/project_admin.py в
  * Codelab), поэтому после каждой загрузки состояние перечитывается целиком. */
-function ProjectView({ item, editorUrl, editorTitle }: {
+function ProjectView({ item, editorUrl, editorTitle, editorOrigin }: {
   item: LearningItemTree;
   editorUrl?: string;
   editorTitle?: string;
+  editorOrigin?: string;
 }) {
   const [submission, setSubmission] = useState<ProjectSubmission | null>(null);
   const [error, setError] = useState('');
@@ -139,6 +140,35 @@ function ProjectView({ item, editorUrl, editorTitle }: {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
+
+  // Snap передаёт XML после нажатия «Сдать проект». Принимаем только
+  // сообщение от доверенного origin и для текущего задания.
+  useEffect(() => {
+    if (!editorOrigin) return;
+    const onMessage = async (event: MessageEvent) => {
+      if (event.origin !== editorOrigin) return;
+      const data = event.data as { type?: string; taskId?: number; xml?: string } | null;
+      if (!data || data.type !== 'codelab-snap-submit' || data.taskId !== item.id || typeof data.xml !== 'string') return;
+      const source = event.source as Window | null;
+      const reply = (ok: boolean, message: string) => {
+        source?.postMessage({ type: 'codelab-snap-submit-result', taskId: item.id, ok, message }, editorOrigin);
+      };
+      if (!data.xml.trim()) { reply(false, 'Пустой проект — нечего сдавать.'); return; }
+      setUploading(true);
+      setError('');
+      try {
+        await api.uploadProjectFile(item.id, new File([data.xml], `snap_project_${item.id}.xml`, { type: 'application/xml' }));
+        const fresh = await api.getProjectSubmission(item.id);
+        setSubmission(await api.submitProjectSubmission(fresh.id));
+        reply(true, 'Проект Snap отправлен на проверку тренеру.');
+      } catch (e: any) {
+        setError(e.message);
+        reply(false, e.message || 'Не удалось отправить проект.');
+      } finally { setUploading(false); }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [editorOrigin, item.id]);
 
   const onFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -1553,6 +1583,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               item={selected}
               editorUrl={SNAP_URL}
               editorTitle="Snap!"
+              editorOrigin={new URL(SNAP_URL).origin}
             />
           ) : selected && selected.type === 'oge_task' ? (
             <OgeTaskView
