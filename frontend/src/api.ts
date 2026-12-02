@@ -253,6 +253,7 @@ export interface ProblemForStudent {
   language: string;
   allowed_libraries: string[];
   visible_tests: ProblemTest[];
+  hints: string[];
   template_code: string | null;
   draft_code: string | null;
   // Момент последнего серверного сохранения черновика — используется для

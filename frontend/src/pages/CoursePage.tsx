@@ -1599,6 +1599,16 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                 {problem && (
                   <Box sx={{ mb: 2.5, ...NO_COPY_SX }} onCopy={blockCopy} onContextMenu={blockCopy}>
                     <Box className="preview" dangerouslySetInnerHTML={{ __html: renderContentHtml(problem.statement) }} />
+                    {problem.hints?.length > 0 && (
+                      <Box sx={{ mt: 1.5, p: 1.5, border: '1px solid', borderColor: 'warning.light', borderRadius: 2, bgcolor: 'warning.50' }}>
+                        <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Подсказки</Typography>
+                        <Stack spacing={0.75}>
+                          {problem.hints.map((hint, i) => (
+                            <Typography key={i} variant="body2"><strong>{i + 1}.</strong> {hint}</Typography>
+                          ))}
+                        </Stack>
+                      </Box>
+                    )}
                     {(problem.input_format || problem.output_format) && (
                       <Stack direction="row" spacing={3} sx={{ mt: 1.5 }}>
                         {problem.input_format && (

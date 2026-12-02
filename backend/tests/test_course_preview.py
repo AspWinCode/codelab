@@ -93,6 +93,27 @@ def test_short_text_quiz_accepts_normalized_answer_without_leaking_key(client, d
     assert wrong.json()["score"] == 0.0
 
 
+def test_student_problem_includes_hints_without_reference_solution(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "Курс с подсказкой"}).json()
+    task = client.post(f"/api/courses/{course['id']}/tasks", json={
+        "title": "Задача с подсказкой",
+        "statement": "Напечатайте число",
+        "hints": ["Сначала определите тип данных", "Проверьте формат вывода"],
+        "reference_solution": "print(42)",
+        "tests": [{"input": "", "expected": "42\n"}],
+    }).json()
+
+    student = make_user(db_session, "student", external_ref="student-hints")
+    as_user(client, student)
+    response = client.get(f"/api/courses/problems/{task['id']}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["hints"] == ["Сначала определите тип данных", "Проверьте формат вывода"]
+    assert "reference_solution" not in body
+
+
 def test_preview_check_rejects_item_from_another_course(client, db_session):
     methodist = make_user(db_session, "methodist")
     other = make_user(db_session, "methodist", external_ref="lp-other")

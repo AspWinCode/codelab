@@ -498,6 +498,7 @@ def to_student_problem_out(db: Session, task: ProblemRevision, user: User) -> Pr
         language=task.language,
         allowed_libraries=task.allowed_libraries,
         visible_tests=visible,
+        hints=[str(h) for h in (task.hints or []) if str(h).strip()],
         template_code=task.template_code,
         draft_code=draft.code if draft else None,
         draft_updated_at=draft.updated_at if draft else None,
