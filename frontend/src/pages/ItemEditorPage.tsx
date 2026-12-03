@@ -67,14 +67,14 @@ export default function ItemEditorPage() {
     setStatus('idle');
   };
 
-  const insertAtCursor = (text: string) => {
+  const insertAtCursor = (text: string, selection?: { start: number; end: number }) => {
     const el = textareaRef.current;
     if (!el) {
       setContent((c) => c + text);
       return;
     }
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
+    const start = selection?.start ?? el.selectionStart;
+    const end = selection?.end ?? el.selectionEnd;
     setContent((c) => c.slice(0, start) + text + c.slice(end));
     markDirty();
     requestAnimationFrame(() => {
@@ -83,12 +83,15 @@ export default function ItemEditorPage() {
     });
   };
 
-  const uploadAndInsert = async (file: File) => {
+  const uploadAndInsert = async (file: File, selection?: { start: number; end: number }) => {
     setUploadError('');
     try {
       const result = await api.upload(file);
       const isImage = result.content_type.startsWith('image/');
-      insertAtCursor(isImage ? `![${file.name}](${result.url})\n` : `[${file.name}](${result.url})\n`);
+      insertAtCursor(
+        isImage ? `![${file.name}](${result.url})\n` : `[${file.name}](${result.url})\n`,
+        selection,
+      );
     } catch (e: any) {
       setUploadError(e.message);
     }
@@ -96,11 +99,21 @@ export default function ItemEditorPage() {
 
   // EDT-002: вставка изображения из буфера обмена (Ctrl+V).
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    const fileItem = Array.from(e.clipboardData.items).find((i) => i.kind === 'file');
-    const file = fileItem?.getAsFile();
+    // В зависимости от источника (скриншот, браузер, мессенджер) Chrome/Edge
+    // кладут картинку либо в items, либо в files. Проверяем оба варианта.
+    const imageItem = Array.from(e.clipboardData.items).find(
+      (item) => item.kind === 'file' && item.type.startsWith('image/'),
+    );
+    const file = imageItem?.getAsFile() ?? Array.from(e.clipboardData.files).find(
+      (candidate) => candidate.type.startsWith('image/'),
+    );
     if (file) {
       e.preventDefault();
-      uploadAndInsert(file);
+      const textarea = textareaRef.current;
+      uploadAndInsert(file, {
+        start: textarea?.selectionStart ?? content.length,
+        end: textarea?.selectionEnd ?? content.length,
+      });
     }
   };
 
