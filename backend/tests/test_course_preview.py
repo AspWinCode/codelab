@@ -160,7 +160,6 @@ def test_lms_progress_includes_checklist_steps_without_code_submissions(client, 
         "type": "snap_task", "title": "Мини-игра", "position": 0,
         "steps": [{"title": "Сцена", "content": "..."}, {"title": "Скрипт", "content": "..."}],
     })
-    client.post(f"/api/courses/{course['id']}/publish")
     course_row = db_session.query(Course).filter(Course.id == course["id"]).one()
     item = db_session.query(LearningItem).filter(LearningItem.course_version_id == course_row.active_version_id).one()
     db_session.add(Enrollment(
@@ -174,6 +173,34 @@ def test_lms_progress_includes_checklist_steps_without_code_submissions(client, 
     assert progress["checklist_steps_total"] == 2
     assert progress["checklist_steps_done"] == 1
     assert progress["courses"][0]["checklist_steps_done"] == 1
+
+
+def test_lms_progress_includes_oge_tasks_and_attempts(client, db_session):
+    methodist = make_user(db_session, "methodist")
+    student = make_user(db_session, "student", external_ref="student-lms-oge")
+    as_user(client, methodist)
+    course = client.post("/api/courses", json={"title": "ОГЭ-прогресс"}).json()
+    client.post(f"/api/courses/{course['id']}/items", json={
+        "type": "oge_task", "title": "Задание 1", "position": 0,
+        "content": "Ответ", "oge_answer": "42",
+    })
+    client.post(f"/api/courses/{course['id']}/publish")
+    course_row = db_session.query(Course).filter(Course.id == course["id"]).one()
+    item = db_session.query(LearningItem).filter(LearningItem.course_version_id == course_row.active_version_id).one()
+    db_session.add(Enrollment(
+        user_id=student.id, course_id=course["id"], course_version_id=course_row.active_version_id,
+        status=EnrollmentStatus.ACTIVE,
+    ))
+    db_session.add(OgeAttempt(user_id=student.id, item_id=item.id, answer="42", score=100))
+    db_session.commit()
+
+    progress = compute_progress_for_lms(db_session, student)
+    course_progress = progress["courses"][0]
+    assert course_progress["tasks_total"] == 1
+    assert course_progress["tasks_solved"] == 1
+    assert course_progress["items"][0]["type"] == "oge_task"
+    assert course_progress["items"][0]["attempts"] == 1
+    assert course_progress["items"][0]["completed"] is True
 
 
 def test_preview_check_rejects_item_from_another_course(client, db_session):
