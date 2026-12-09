@@ -280,6 +280,7 @@ class LearningItemCreate(BaseModel):
 
 
 class LearningItemUpdate(BaseModel):
+    type: Optional[str] = None
     title: Optional[str] = None
     description: Optional[str] = None
     content: Optional[str] = None

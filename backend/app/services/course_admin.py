@@ -772,8 +772,8 @@ def update_item(db: Session, item_id: int, payload: LearningItemUpdate) -> Learn
         # model_dump() уже развернул OgeAnswerIn в dict; str — старый плоский
         # формат, оборачиваем как раньше (ТЗ п.16.9 — обратная совместимость).
         updates["oge_answer"] = {"answer": raw.strip()} if isinstance(raw, str) else raw
-    if "parent_id" in updates:
-        new_parent_id = updates["parent_id"]
+    if "parent_id" in updates or "type" in updates:
+        new_parent_id = updates.get("parent_id", item.parent_id)
         if new_parent_id == item_id:
             raise HTTPException(status_code=422, detail="Элемент не может быть родителем самому себе")
         new_parent = db.query(LearningItem).filter(LearningItem.id == new_parent_id).first() if new_parent_id is not None else None
@@ -781,7 +781,12 @@ def update_item(db: Session, item_id: int, payload: LearningItemUpdate) -> Learn
             raise HTTPException(status_code=404, detail="Родительский элемент не найден")
         if new_parent is not None and new_parent.id in _collect_descendant_ids(db, item_id):
             raise HTTPException(status_code=422, detail="Нельзя переместить узел внутрь его же поддерева")
-        validate_parent(item.type, new_parent)
+        try:
+            new_type = LearningItemType(updates.get("type", item.type))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Неизвестный тип элемента") from exc
+        validate_parent(new_type, new_parent)
+        updates["type"] = new_type
 
     for field, value in updates.items():
         setattr(item, field, value)
