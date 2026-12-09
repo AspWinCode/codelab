@@ -97,7 +97,7 @@ def parse_import_file(filename: str, data: bytes) -> list[ImportRow]:
     return rows
 
 
-def mark_duplicates(db: Session, course_id: int, rows: list[ImportRow]) -> None:
+def mark_duplicates(db: Session, course_id: int, rows: list[ImportRow], task_type: str = "oge_task") -> None:
     """Не создавать дубликаты при повторном импорте (ТЗ Этап 8) — считаем
     дублем задание ОГЭ с тем же названием в том же модуле черновика."""
     version = get_draft_version(db, course_id)
@@ -105,7 +105,7 @@ def mark_duplicates(db: Session, course_id: int, rows: list[ImportRow]) -> None:
     by_id = {i.id: i for i in items}
     existing: dict[str, set[str]] = {}
     for item in items:
-        if item.type != LearningItemType.OGE_TASK:
+        if item.type != LearningItemType(task_type):
             continue
         parent = by_id.get(item.parent_id) if item.parent_id else None
         module_title = parent.title if parent and parent.type == LearningItemType.MODULE else ""
@@ -143,11 +143,13 @@ def _get_or_create_module(
     return module
 
 
-def import_tasks(db: Session, course_id: int, rows: list[ImportRow], actor_id: Optional[int]) -> dict:
+def import_tasks(db: Session, course_id: int, rows: list[ImportRow], actor_id: Optional[int], task_type: str = "oge_task") -> dict:
     """Создаёт OGE_TASK-элементы из валидных, не-дублирующихся строк.
     Невалидные и дублирующиеся строки молча пропускаются — вызывающий код
     уже показал их методисту через preview до этого вызова (ТЗ: "показать
     предварительный просмотр", "не создавать дубликаты")."""
+    if task_type not in ("oge_task", "ege_task"):
+        raise HTTPException(status_code=422, detail="Поддерживаются только типы ОГЭ и ЕГЭ")
     version = get_draft_version(db, course_id)
     module_cache: dict[str, LearningItem] = {}
     created = 0
@@ -165,7 +167,7 @@ def import_tasks(db: Session, course_id: int, rows: list[ImportRow], actor_id: O
         parent_id = module.id if module else None
         position = _next_position(db, version.id, parent_id)
         create_item(db, course_id, LearningItemCreate(
-            type="oge_task", title=row.title, content=row.content, parent_id=parent_id, position=position,
+            type=task_type, title=row.title, content=row.content, parent_id=parent_id, position=position,
             oge_answer=OgeAnswerIn(checker=row.checker, answer=row.answer),
         ))
         created += 1

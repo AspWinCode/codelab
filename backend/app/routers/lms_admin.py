@@ -408,6 +408,7 @@ async def publish_course(course_id: int, db: Session = Depends(get_db), staff: U
 @router.post("/courses/{course_id}/import-tasks/preview", response_model=ImportPreviewOut)
 async def preview_import_tasks(
     course_id: int, file: UploadFile = FastAPIFile(...),
+    task_type: str = Query("oge_task", pattern="^(oge_task|ege_task)$"),
     db: Session = Depends(get_db), staff: User = Depends(resolve_staff_user),
 ):
     """Этап 8 (ТЗ): разбор CSV/XLSX без создания элементов — методист видит
@@ -415,7 +416,7 @@ async def preview_import_tasks(
     course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
     data = await file.read()
     rows = parse_import_file(file.filename or "", data)
-    mark_duplicates(db, course_id, rows)
+    mark_duplicates(db, course_id, rows, task_type=task_type)
     return ImportPreviewOut(
         rows=[ImportRowOut(line=r.line, title=r.title, module=r.module, errors=r.errors, duplicate=r.duplicate, valid=r.valid) for r in rows],
         valid_count=sum(1 for r in rows if r.valid and not r.duplicate),
@@ -427,6 +428,7 @@ async def preview_import_tasks(
 @router.post("/courses/{course_id}/import-tasks", response_model=ImportResultOut)
 async def do_import_tasks(
     course_id: int, file: UploadFile = FastAPIFile(...), publish: bool = Query(False),
+    task_type: str = Query("oge_task", pattern="^(oge_task|ege_task)$"),
     db: Session = Depends(get_db), staff: User = Depends(resolve_staff_user),
 ):
     """Этап 8 (ТЗ): создаёт задания ОГЭ из валидных, не дублирующихся строк.
@@ -438,8 +440,8 @@ async def do_import_tasks(
     course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
     data = await file.read()
     rows = parse_import_file(file.filename or "", data)
-    mark_duplicates(db, course_id, rows)
-    result = import_tasks(db, course_id, rows, actor_id=staff.id)
+    mark_duplicates(db, course_id, rows, task_type=task_type)
+    result = import_tasks(db, course_id, rows, actor_id=staff.id, task_type=task_type)
 
     if publish:
         errors = validate_course_before_publish(db, course_id)
@@ -580,6 +582,7 @@ def get_course_analytics(course_id: int, db: Session = Depends(get_db), staff: U
         course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
 
     oge_tasks = analytics.oge_task_analytics(db, course_id)
+    ege_tasks = analytics.ege_task_analytics(db, course_id)
     return CourseAnalyticsOut(
         generated_at=datetime.now(timezone.utc),
         overview=analytics.course_overview(db, course_id),
@@ -587,6 +590,8 @@ def get_course_analytics(course_id: int, db: Session = Depends(get_db), staff: U
         stuck_students=analytics.stuck_students(db, course_id),
         oge_overview=analytics.oge_overview(db, course_id, oge_tasks),
         oge_tasks=oge_tasks,
+        ege_overview=analytics.oge_overview(db, course_id, ege_tasks),
+        ege_tasks=ege_tasks,
     )
 
 

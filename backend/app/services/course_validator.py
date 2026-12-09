@@ -77,7 +77,7 @@ def validate_course_before_publish(db: Session, course_id: int) -> list[Validati
                 errors.append(ValidationError(item.id, "DUPLICATE_POSITION", f"«{item.title}»: позиция {position} повторяется у нескольких элементов одного родителя"))
 
     for item in items:
-        if item.type == LearningItemType.OGE_TASK:
+        if item.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK):
             if not (item.content or "").strip():
                 errors.append(ValidationError(item.id, "OGE_CONTENT_REQUIRED", f"«{item.title}»: не указан текст условия"))
             if not str((item.oge_answer or {}).get("answer", "")).strip():

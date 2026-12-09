@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_role
-from app.models import Course, CourseStatus, Enrollment, EnrollmentStatus, LearningItem, OgeAttempt, User
+from app.models import Course, CourseStatus, Enrollment, EnrollmentStatus, LearningItem, OgeAttempt, EgeAttempt, User
 from app.schemas import (
     CourseArchiveIn,
     CourseCreate,
@@ -33,6 +33,7 @@ from app.schemas import (
     QuizPreviewCheckIn,
     QuizPreviewCheckOut,
     OgeAttemptOut,
+    EgeAttemptOut,
     RerunSubmissionsIn,
     RerunSubmissionsOut,
     StepCheckUpdate,
@@ -146,6 +147,16 @@ def my_oge_attempts(item_id: int, db: Session = Depends(get_db), user: User = De
     return db.query(OgeAttempt).filter(
         OgeAttempt.item_id == item_id, OgeAttempt.user_id == user.id
     ).order_by(OgeAttempt.created_at.desc()).all()
+
+
+@router.post("/ege/{item_id}/attempts", response_model=EgeAttemptOut)
+def submit_ege_attempt(item_id: int, answer: str = Form(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return course_admin.submit_ege_attempt(db, item_id, user.id, answer)
+
+
+@router.get("/ege/{item_id}/attempts", response_model=list[EgeAttemptOut])
+def my_ege_attempts(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return db.query(EgeAttempt).filter(EgeAttempt.item_id == item_id, EgeAttempt.user_id == user.id).order_by(EgeAttempt.created_at.desc()).all()
 
 
 @router.get("/oge/attempts/{attempt_id}/file")

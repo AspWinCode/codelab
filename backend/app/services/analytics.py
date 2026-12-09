@@ -15,6 +15,7 @@ from app.models import (
     LearningItem,
     LearningItemType,
     OgeAttempt,
+    EgeAttempt,
     ItemCompletion,
     ProjectSubmission,
     ProjectSubmissionStatus,
@@ -266,7 +267,7 @@ def _ancestor_title(by_id: dict[int, LearningItem], item_id: int, wanted_type: L
     return None
 
 
-def oge_task_analytics(db: Session, course_id: int) -> list[dict]:
+def oge_task_analytics(db: Session, course_id: int, task_type: LearningItemType = LearningItemType.OGE_TASK) -> list[dict]:
     """ОГЭ-аналог task_difficulty: по каждому заданию ОГЭ — число
     записанных/решавших/правильных/неправильных попыток, среднее и
     медианное число попыток, дата последней попытки. Все попытки по всем
@@ -279,7 +280,7 @@ def oge_task_analytics(db: Session, course_id: int) -> list[dict]:
 
     oge_items = (
         db.query(LearningItem)
-        .filter(LearningItem.course_version_id == course.active_version_id, LearningItem.type == LearningItemType.OGE_TASK)
+        .filter(LearningItem.course_version_id == course.active_version_id, LearningItem.type == task_type)
         .order_by(LearningItem.position)
         .all()
     )
@@ -299,10 +300,11 @@ def oge_task_analytics(db: Session, course_id: int) -> list[dict]:
         for e in db.query(Enrollment).filter(Enrollment.course_id == course_id, Enrollment.status == EnrollmentStatus.ACTIVE)
     }
 
+    attempt_model = OgeAttempt if task_type == LearningItemType.OGE_TASK else EgeAttempt
     attempts = (
-        db.query(OgeAttempt)
-        .filter(OgeAttempt.item_id.in_(item_ids))
-        .order_by(OgeAttempt.created_at)
+        db.query(attempt_model)
+        .filter(attempt_model.item_id.in_(item_ids))
+        .order_by(attempt_model.created_at)
         .all()
     )
     attempts_by_item: dict[int, list[OgeAttempt]] = {}
@@ -350,6 +352,10 @@ def oge_task_analytics(db: Session, course_id: int) -> list[dict]:
             "last_attempt_at": last_attempt_at,
         })
     return rows
+
+
+def ege_task_analytics(db: Session, course_id: int) -> list[dict]:
+    return oge_task_analytics(db, course_id, LearningItemType.EGE_TASK)
 
 
 def oge_overview(db: Session, course_id: int, tasks: Optional[list[dict]] = None) -> dict:

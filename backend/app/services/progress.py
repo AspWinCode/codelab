@@ -5,6 +5,7 @@ from app.models import (
     LearningItem,
     LearningItemType,
     OgeAttempt,
+    EgeAttempt,
     ProjectSubmission,
     QuizAttempt,
     Submission,
@@ -51,7 +52,7 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             db.query(LearningItem)
             .filter(
                 LearningItem.course_version_id == version_id,
-                LearningItem.type.in_((LearningItemType.TASK, LearningItemType.OGE_TASK)),
+                LearningItem.type.in_((LearningItemType.TASK, LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)),
             )
             .all()
         )
@@ -114,15 +115,15 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
                 if project_attempts:
                     last_verdict = project_attempts[0].status.value
                     last_score = project_attempts[0].score
-            elif item.type == LearningItemType.OGE_TASK:
-                oge_attempts = db.query(OgeAttempt).filter(
-                    OgeAttempt.user_id == user.id,
-                    OgeAttempt.item_id == item.id,
-                ).order_by(OgeAttempt.created_at.desc()).all()
-                attempts = len(oge_attempts)
-                if oge_attempts:
-                    last_verdict = "accepted" if oge_attempts[0].score >= 100 else "wrong_answer"
-                    last_score = oge_attempts[0].score
+            elif item.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK):
+                attempt_model = OgeAttempt if item.type == LearningItemType.OGE_TASK else EgeAttempt
+                exam_attempts = db.query(attempt_model).filter(
+                    attempt_model.user_id == user.id, attempt_model.item_id == item.id,
+                ).order_by(attempt_model.created_at.desc()).all()
+                attempts = len(exam_attempts)
+                if exam_attempts:
+                    last_verdict = "accepted" if exam_attempts[0].score >= 100 else "wrong_answer"
+                    last_score = exam_attempts[0].score
             checks = []
             if item.steps:
                 row = db.query(ItemCompletion).filter(
@@ -142,7 +143,7 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
                     "last_score": last_score,
                 })
         problem_ids = {item.problem_revision_id for item in task_items if item.type == LearningItemType.TASK and item.problem_revision_id}
-        oge_item_ids = {item.id for item in task_items if item.type == LearningItemType.OGE_TASK}
+        oge_item_ids = {item.id for item in task_items if item.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)}
         solved_problem_ids = problem_ids & accepted_by_problem.keys()
         solved_oge_item_ids = {
             item_id

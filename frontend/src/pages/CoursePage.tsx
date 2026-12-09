@@ -37,6 +37,7 @@ const TYPE_LABEL: Record<string, string> = {
   theory: 'Теория', video: 'Видео', file: 'Файл', link: 'Ссылка',
   quiz: 'Тест', task: 'Задача', manual: 'Ручное задание', checkpoint: 'Контрольная точка',
   oge_task: 'Задание ОГЭ',
+  ege_task: 'Задание ЕГЭ',
   snap_task: 'Задание Snap!', gdevelop_task: 'Задание GDevelop', turtle_task: 'Задание Черепашка', project: 'Проект',
 };
 
@@ -827,7 +828,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
     // Этап 5 (ТЗ): в предпросмотре попытки не сохраняются — у черновика их
     // попросту не может быть (см. api.previewCheckOge).
     if (preview) return;
-    api.myOgeAttempts(item.id).then((items) => {
+    (item.type === 'ege_task' ? api.myEgeAttempts(item.id) : api.myOgeAttempts(item.id)).then((items) => {
       setAttemptsUsed(items.length);
       setAttempts(items);
       setLastAttempt(items[0] || null);
@@ -856,7 +857,9 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
         const { is_correct } = await api.previewCheckOge(courseId, item.id, answer);
         setResult({ score: is_correct ? 100 : 0 });
       } else {
-        const attempt = await api.submitOgeAttempt(item.id, answer, file);
+        const attempt = item.type === 'ege_task'
+          ? await api.submitEgeAttempt(item.id, answer)
+          : await api.submitOgeAttempt(item.id, answer, file);
         setResult(attempt);
         setLastAttempt(attempt);
         setAttempts((items) => [attempt, ...items]);
@@ -886,7 +889,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
     <Container maxWidth="md" sx={{ py: 4 }}>
       <Box className="oge-task-card" sx={{ bgcolor: 'background.paper', borderColor: 'divider', color: 'text.primary' }}>
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={0.5} sx={{ mb: 1 }}>
-          <Typography variant="h2">Задача №{navIndex + 1}</Typography>
+          <Typography variant="h2">{item.type === 'ege_task' ? 'Задание ЕГЭ' : 'Задание ОГЭ'} №{navIndex + 1}</Typography>
           {navTotal > 0 && (
             <Typography variant="body2" color="text.secondary">Задание {navIndex + 1} из {navTotal}</Typography>
           )}
@@ -1495,8 +1498,8 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   // считается по всему дереву курса (document order из flatten), а не
   // только по текущему модулю — так ученик видит сквозной прогресс по
   // всему банку заданий ОГЭ.
-  const ogeTaskItems = flatten(tree).filter((item) => item.type === 'oge_task');
-  const ogeTaskIndex = selected?.type === 'oge_task'
+  const ogeTaskItems = flatten(tree).filter((item) => item.type === selected?.type && ['oge_task', 'ege_task'].includes(item.type));
+  const ogeTaskIndex = selected && ['oge_task', 'ege_task'].includes(selected.type)
     ? ogeTaskItems.findIndex((item) => item.id === selected.id)
     : -1;
   const previousOgeTask = ogeTaskIndex > 0 ? ogeTaskItems[ogeTaskIndex - 1] : null;
@@ -1604,7 +1607,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               editorOrigin={new URL(SNAP_URL).origin}
               snapBridge
             />
-          ) : selected && selected.type === 'oge_task' ? (
+          ) : selected && ['oge_task', 'ege_task'].includes(selected.type) ? (
             <OgeTaskView
               key={selected.id}
               item={selected}

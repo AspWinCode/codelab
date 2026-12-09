@@ -43,6 +43,7 @@ class LearningItemType(str, enum.Enum):
     LINK = "link"
     QUIZ = "quiz"
     OGE_TASK = "oge_task"
+    EGE_TASK = "ege_task"
     TASK = "task"
     MANUAL = "manual"
     CHECKPOINT = "checkpoint"
@@ -432,6 +433,22 @@ class OgeAttempt(Base):
     file_original_filename = Column(String(255), nullable=True)
     file_content_type = Column(String(128), nullable=True)
     file_size = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    user = relationship("User")
+    item = relationship("LearningItem")
+
+
+class EgeAttempt(Base):
+    """Проверяемая попытка ученика для задания типа ege_task."""
+
+    __tablename__ = "ege_attempts"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    item_id = Column(Integer, ForeignKey("learning_items.id"), nullable=False, index=True)
+    answer = Column(String(255), nullable=False)
+    score = Column(Float, nullable=False, default=0)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     user = relationship("User")

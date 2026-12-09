@@ -24,6 +24,7 @@ from app.models import (
     ProjectSubmission,
     QuizAttempt,
     OgeAttempt,
+    EgeAttempt,
     Submission,
     SubmissionStatus,
     User,
@@ -48,6 +49,7 @@ from app.services.progress_calc import (
     is_item_unlocked,
     recompute_progress_for_quiz_attempt,
     recompute_progress_for_oge_attempt,
+    recompute_progress_for_ege_attempt,
 )
 from app.services.project_files import SavedProjectFile  # общий тип "сохранённый файл"
 from app.services.tree_rules import validate_parent
@@ -317,8 +319,8 @@ def preview_check_oge_answer(db: Session, course_id: int, item_id: int, answer: 
     """Проверка ответа ОГЭ для предпросмотра — НИЧЕГО не пишет в базу (ни
     OgeAttempt, ни прогресс), в отличие от submit_oge_attempt."""
     item = _get_draft_item_for_preview(db, course_id, item_id)
-    if item.type != LearningItemType.OGE_TASK:
-        raise HTTPException(status_code=404, detail="Задание ОГЭ не найдено")
+    if not item or item.type not in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK):
+        raise HTTPException(status_code=404, detail="Экзаменационное задание не найдено")
     return check_oge_answer(item.oge_answer or {}, str(answer))
 
 
@@ -622,6 +624,28 @@ def submit_oge_attempt(
         explanation = (item.oge_answer or {}).get("explanation") if isinstance(item.oge_answer, dict) else None
         attempt.explanation = explanation or None
     recompute_progress_for_oge_attempt(db, attempt)
+    return attempt
+
+
+def submit_ege_attempt(db: Session, item_id: int, user_id: int, answer: str) -> EgeAttempt:
+    item = db.query(LearningItem).filter(LearningItem.id == item_id).first()
+    if not item or item.type != LearningItemType.EGE_TASK:
+        raise HTTPException(status_code=404, detail="Задание ЕГЭ не найдено")
+    attempts = db.query(EgeAttempt).filter(EgeAttempt.item_id == item_id, EgeAttempt.user_id == user_id).all()
+    if any(a.score >= 100 for a in attempts) and not item.oge_allow_retry_after_success:
+        raise HTTPException(status_code=422, detail="Задание уже решено, повторная попытка недоступна.")
+    if item.oge_max_attempts is not None and len(attempts) >= item.oge_max_attempts:
+        raise HTTPException(status_code=422, detail="Вы использовали все доступные попытки.")
+    is_correct = check_oge_answer(item.oge_answer or {}, str(answer))
+    attempt = EgeAttempt(user_id=user_id, item_id=item_id, answer=str(answer), score=100.0 if is_correct else 0.0)
+    db.add(attempt)
+    db.commit()
+    db.refresh(attempt)
+    if item.oge_show_correct_answer:
+        attempt.correct_answer = _oge_answer_text(item.oge_answer)
+    if item.oge_show_result_immediately:
+        attempt.explanation = (item.oge_answer or {}).get("explanation") if isinstance(item.oge_answer, dict) else None
+    recompute_progress_for_ege_attempt(db, attempt)
     return attempt
 
 

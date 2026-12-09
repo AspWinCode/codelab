@@ -229,6 +229,17 @@ class OgeAttemptOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class EgeAttemptOut(BaseModel):
+    id: int
+    item_id: int
+    score: float
+    created_at: datetime
+    correct_answer: Optional[str] = None
+    explanation: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class LearningItemCreate(BaseModel):
     """LMS-001..004: элемент дерева курса. Для type="task" обязателен
     problem_revision_id — сама задача создаётся отдельно, POST /courses/{id}/tasks.
@@ -479,6 +490,8 @@ class CourseAnalyticsOut(BaseModel):
     stuck_students: List[StuckStudentOut]
     oge_overview: OgeOverviewOut
     oge_tasks: List[OgeTaskAnalyticsOut]
+    ege_overview: OgeOverviewOut
+    ege_tasks: List[OgeTaskAnalyticsOut]
 
 
 class SubmissionReviewOut(BaseModel):

@@ -316,6 +316,13 @@ export const api = {
     return res.json();
   },
   myOgeAttempts: (itemId: number) => request<OgeAttempt[]>(`/courses/oge/${itemId}/attempts`),
+  submitEgeAttempt: async (itemId: number, answer: string): Promise<OgeAttempt> => {
+    const form = new FormData(); form.append('answer', answer);
+    const res = await fetch(`${BASE}/courses/ege/${itemId}/attempts`, { method: 'POST', credentials: 'include', body: form });
+    if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.detail || `Ошибка ${res.status}`); }
+    return res.json();
+  },
+  myEgeAttempts: (itemId: number) => request<OgeAttempt[]>(`/courses/ege/${itemId}/attempts`),
   ogeAttemptFileUrl: (attemptId: number) => `${BASE}/courses/oge/attempts/${attemptId}/file`,
   upload: async (file: File): Promise<UploadResult> => {
     const form = new FormData();
