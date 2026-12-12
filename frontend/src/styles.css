@@ -84,6 +84,26 @@
   border-radius: 8px;
 }
 
+.html-lesson-embed {
+  width: 100%;
+  margin: 1.25rem 0;
+  overflow: hidden;
+  border: 1px solid #e8e2f1;
+  border-radius: 16px;
+  background: #f7f5fc;
+}
+.html-lesson-embed iframe {
+  display: block;
+  width: 100%;
+  height: min(78vh, 1050px);
+  min-height: 680px;
+  border: 0;
+  background: #f7f5fc;
+}
+@media (max-width: 600px) {
+  .html-lesson-embed iframe { height: 78vh; min-height: 560px; }
+}
+
 .video-embed-rejected {
   display: block;
   color: #e07a7a;

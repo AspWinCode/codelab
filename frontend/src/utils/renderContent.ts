@@ -38,7 +38,9 @@ function isAllowedIframeSrc(src: string): boolean {
   try {
     const url = new URL(src);
     if (url.protocol !== 'https:') return false;
-    return ALLOWED_IFRAME_HOSTS.has(url.hostname.replace(/^www\./, '').toLowerCase());
+    if (ALLOWED_IFRAME_HOSTS.has(url.hostname.replace(/^www\./, '').toLowerCase())) return true;
+    return url.origin === 'https://codelab.tirskix.space' &&
+      /^\/uploads\/lesson-[a-z0-9-]+\.html$/i.test(url.pathname);
   } catch {
     return false;
   }
@@ -130,7 +132,7 @@ export function renderContentHtml(content: string): string {
 
   const rawHtml = looksLikeHtml(processed) ? processed : (marked.parse(processed, { async: false }) as string);
 
-  // ADD_TAGS: iframe (легаси-видео и rich-text видео — оба проходят через
+  // ADD_TAGS: iframe (видео и встроенная HTML-лекция — проходят через
   // allowlist-хук выше), input (чекбоксы списка задач из rich-text редактора).
   let safeHtml = DOMPurify.sanitize(rawHtml, {
     ADD_TAGS: ['iframe', 'input'],
