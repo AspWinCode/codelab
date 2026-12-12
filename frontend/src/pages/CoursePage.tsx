@@ -380,19 +380,25 @@ function SnapAssets({ assets }: { assets?: SnapAsset[] }) {
       <Stack spacing={1}>
         {assets.map((asset) => (
           <Stack key={asset.id} direction="row" spacing={1} alignItems="center">
-            <Box
-              component="img"
-              src={asset.url}
-              alt={asset.filename}
-              sx={{ width: 52, height: 52, objectFit: 'contain', borderRadius: 1, bgcolor: 'action.hover' }}
-            />
+            {asset.kind === 'file' ? (
+              <Box sx={{ width: 52, height: 52, display: 'grid', placeItems: 'center', borderRadius: 1, bgcolor: 'action.hover' }}>
+                <AttachFile color="action" />
+              </Box>
+            ) : (
+              <Box
+                component="img"
+                src={asset.url}
+                alt={asset.filename}
+                sx={{ width: 52, height: 52, objectFit: 'contain', borderRadius: 1, bgcolor: 'action.hover' }}
+              />
+            )}
             <Box sx={{ flex: 1, minWidth: 0 }}>
               <Typography variant="body2" noWrap>{asset.filename}</Typography>
               <Typography variant="caption" color="text.secondary">
-                {asset.kind === 'sprite' ? 'Спрайт' : 'Фон'}
+                {asset.kind === 'sprite' ? 'Спрайт' : asset.kind === 'background' ? 'Фон' : 'Файл проекта'}
               </Typography>
             </Box>
-            <Button component="a" href={asset.url} download={asset.filename} size="small" variant="outlined">
+            <Button component="a" href={asset.url} download={asset.filename} size="small" variant="outlined" startIcon={asset.kind === 'file' ? <AttachFile /> : undefined}>
               Скачать
             </Button>
           </Stack>

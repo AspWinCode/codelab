@@ -59,7 +59,7 @@ export interface Submission {
 
 export interface SnapAsset {
   id: string;
-  kind: 'sprite' | 'background';
+  kind: 'sprite' | 'background' | 'file';
   filename: string;
   url: string;
   content_type: string;
