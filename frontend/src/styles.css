@@ -100,6 +100,43 @@
   border: 0;
   background: #f7f5fc;
 }
+.html-lecture-stage {
+  width: 100%;
+}
+.html-lecture-toolbar {
+  min-height: 34px;
+}
+.html-lecture-body .html-lesson-embed {
+  margin: 0;
+}
+.html-lecture-stage:fullscreen {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  padding: 8px;
+  background: #f7f5fc;
+}
+.html-lecture-stage:fullscreen .html-lecture-toolbar {
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+}
+.html-lecture-stage:fullscreen .html-lecture-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.html-lecture-stage:fullscreen .html-lesson-embed {
+  height: 100%;
+  margin: 0;
+  border-radius: 12px;
+}
+.html-lecture-stage:fullscreen .html-lesson-embed iframe {
+  height: 100%;
+  min-height: 0;
+}
 @media (max-width: 600px) {
   .html-lesson-embed iframe { height: 78vh; min-height: 560px; }
 }

@@ -702,6 +702,53 @@ function TurtleProjectView({ item }: { item: LearningItemTree }) {
   );
 }
 
+/** HTML-лекция занимает всю доступную ширину ученического окна и может
+ * разворачиваться на весь экран браузера. */
+function HtmlLectureFrame({ content }: { content: string }) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    const syncFullscreen = () => setFullscreen(document.fullscreenElement === stageRef.current);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    try {
+      if (document.fullscreenElement === stage) await document.exitFullscreen();
+      else await stage.requestFullscreen();
+    } catch {
+      // Браузер может запретить fullscreen; встроенная лекция остаётся доступной.
+    }
+  };
+
+  return (
+    <Box ref={stageRef} className="html-lecture-stage">
+      <Stack className="html-lecture-toolbar" direction="row" justifyContent="flex-end" sx={{ mb: 1 }}>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={fullscreen ? <CloseFullscreen fontSize="small" /> : <OpenInFull fontSize="small" />}
+          onClick={toggleFullscreen}
+          aria-pressed={fullscreen}
+        >
+          {fullscreen ? 'Выйти из полного экрана' : 'На весь экран'}
+        </Button>
+      </Stack>
+      <Box
+        className="preview lecture-content html-lecture-body"
+        onCopy={(event) => event.preventDefault()}
+        onCut={(event) => event.preventDefault()}
+        onContextMenu={(event) => event.preventDefault()}
+        dangerouslySetInnerHTML={{ __html: renderContentHtml(content) }}
+      />
+    </Box>
+  );
+}
+
 /** Прохождение теста (type=quiz) — один тип вопроса, несколько правильных
  * ответов (checkbox). key={item.id} на месте использования сбрасывает
  * локальный стейт при переключении на другой тест (та же проблема, что
@@ -1636,20 +1683,29 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
           ) : selected && selected.type === 'project' && preview ? (
             <ProjectPreviewView key={selected.id} item={selected} />
           ) : (
-          <Container maxWidth="md" sx={{ py: 4 }}>
+          <Container
+            maxWidth={selected?.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? false : 'md'}
+            sx={selected?.type === 'theory' && (selected.content || '').includes('html-lesson-embed')
+              ? { py: 2, px: { xs: 1.5, md: 2.5 }, width: '100%' }
+              : { py: 4 }}
+          >
             {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
             {!selected && <Typography color="text.secondary">Выберите элемент курса слева.</Typography>}
 
             {selected && selected.type !== 'task' && selected.type !== 'project' && (
               <Box>
                 <Typography variant="h2" sx={{ mb: 2 }}>{selected.title}</Typography>
-                <Box
-                  className={`preview${selected.type === 'theory' ? ' lecture-content' : ''}`}
-                  onCopy={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
-                  onCut={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
-                  onContextMenu={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
-                  dangerouslySetInnerHTML={{ __html: renderContentHtml(selected.content || selected.description || '') }}
-                />
+                {selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
+                  <HtmlLectureFrame content={selected.content || selected.description || ''} />
+                ) : (
+                  <Box
+                    className={`preview${selected.type === 'theory' ? ' lecture-content' : ''}`}
+                    onCopy={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
+                    onCut={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
+                    onContextMenu={selected.type === 'theory' ? (event) => event.preventDefault() : undefined}
+                    dangerouslySetInnerHTML={{ __html: renderContentHtml(selected.content || selected.description || '') }}
+                  />
+                )}
                 {selected.type === 'theory' && (
                   <Stack direction="row" justifyContent="space-between" sx={{ mt: 4 }}>
                     <Button
