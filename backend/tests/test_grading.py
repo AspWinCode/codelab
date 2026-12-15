@@ -9,6 +9,7 @@ from app.models import (
     EnrollmentStatus,
     LearningItem,
     LearningItemType,
+    OgeAttempt,
     ProblemRevision,
     ProjectSubmission,
     ProjectSubmissionStatus,
@@ -23,6 +24,7 @@ from app.services.progress_calc import (
     is_item_passed,
     is_item_unlocked,
     recompute_progress_for_project,
+    recompute_progress_for_oge_attempt,
     recompute_progress_for_submission,
     resolve_official_score,
 )
@@ -118,6 +120,42 @@ def test_recompute_progress_after_submission(db_session):
     assert progress.total_items == 1
     assert progress.percent == 100.0
     assert progress.points == 200  # score(100) * weight(2)
+
+
+def test_recompute_progress_after_oge_attempt(db_session):
+    """ОГЭ-попытка должна попадать в общий прогресс курса наравне с тестом."""
+    course = Course(title="ОГЭ")
+    db_session.add(course)
+    db_session.flush()
+    version = CourseVersion(course_id=course.id, version_number=1)
+    db_session.add(version)
+    db_session.flush()
+    item = LearningItem(
+        course_version_id=version.id,
+        type=LearningItemType.OGE_TASK,
+        title="Задание ОГЭ",
+        oge_answer={"answer": "12"},
+        is_required=True,
+    )
+    db_session.add(item)
+    user = User(external_ref="lp-oge-1", full_name="ОГЭ", role="student")
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(Enrollment(
+        user_id=user.id, course_id=course.id, course_version_id=version.id, status=EnrollmentStatus.ACTIVE,
+    ))
+    attempt = OgeAttempt(user_id=user.id, item_id=item.id, answer="12", score=100.0)
+    db_session.add(attempt)
+    db_session.commit()
+
+    recompute_progress_for_oge_attempt(db_session, attempt)
+
+    progress = db_session.query(Progress).filter(Progress.user_id == user.id, Progress.course_id == course.id).first()
+    assert progress is not None
+    assert progress.completed_items == 1
+    assert progress.total_items == 1
+    assert progress.percent == 100.0
+    assert progress.points == 100
 
 
 def test_partial_score_not_counted_as_completed(db_session):

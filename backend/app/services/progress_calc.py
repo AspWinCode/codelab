@@ -244,7 +244,13 @@ def _recompute_course_progress(db: Session, enrollment: Enrollment) -> None:
         db.query(LearningItem)
         .filter(
             LearningItem.course_version_id == enrollment.course_version_id,
-            LearningItem.type.in_([LearningItemType.TASK, LearningItemType.QUIZ, LearningItemType.PROJECT]),
+            LearningItem.type.in_([
+                LearningItemType.TASK,
+                LearningItemType.QUIZ,
+                LearningItemType.OGE_TASK,
+                LearningItemType.EGE_TASK,
+                LearningItemType.PROJECT,
+            ]),
         )
         .all()
     )
