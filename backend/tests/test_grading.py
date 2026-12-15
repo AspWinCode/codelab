@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.services.course_admin import build_student_tree, mark_content_item_completed
 from app.services.progress_calc import (
+    passed_item_ids,
     is_item_passed,
     is_item_unlocked,
     recompute_progress_for_project,
@@ -28,6 +29,27 @@ from app.services.progress_calc import (
     recompute_progress_for_submission,
     resolve_official_score,
 )
+
+
+@pytest.mark.parametrize("policy", ["best", "last", "first_accepted"])
+def test_batched_passed_items_match_individual_scoring(db_session, policy):
+    _, version, problem, item = _make_course_with_task(db_session, scoring_policy=policy)
+    user = User(external_ref="batch-student", full_name="U", role="student")
+    db_session.add(user)
+    db_session.flush()
+    for score, verdict, override in [(100, Verdict.ACCEPTED, None), (40, Verdict.WRONG_ANSWER, 100)]:
+        db_session.add(Submission(user_id=user.id, problem_revision_id=problem.id, code="x",
+                                  status=SubmissionStatus.DONE, verdict=verdict, score=score,
+                                  manual_score_override=override))
+    oge = LearningItem(course_version_id=version.id, type=LearningItemType.OGE_TASK, title="O")
+    db_session.add(oge)
+    db_session.flush()
+    db_session.add(OgeAttempt(user_id=user.id, item_id=oge.id, answer="1", score=100))
+    db_session.commit()
+    items = [item, oge]
+    assert passed_item_ids(db_session, user.id, items) == {
+        i.id for i in items if is_item_passed(db_session, user.id, i)
+    }
 
 
 def _make_course_with_task(db, scoring_policy="best", weight=1.0, required=True):

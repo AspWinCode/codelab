@@ -185,6 +185,55 @@ def is_item_unlocked(db: Session, user_id: int, item: LearningItem, items_by_id:
     return is_item_passed(db, user_id, predecessor)
 
 
+def passed_item_ids(db: Session, user_id: int, items: list[LearningItem]) -> set[int]:
+    """Load completion for a course in batches. Keep the same scoring rules as is_item_passed."""
+    task_items = [i for i in items if i.type == LearningItemType.TASK and i.problem_revision_id]
+    problem_ids = {i.problem_revision_id for i in task_items}
+    passed_problems = set()
+    if problem_ids:
+        rows = (db.query(Submission.problem_revision_id, Submission.verdict, Submission.score,
+                         Submission.manual_score_override, ProblemRevision.scoring_policy)
+                .join(ProblemRevision, ProblemRevision.id == Submission.problem_revision_id)
+                .filter(Submission.user_id == user_id, Submission.problem_revision_id.in_(problem_ids),
+                        Submission.status == SubmissionStatus.DONE)
+                .order_by(Submission.created_at.asc(), Submission.id.asc()).all())
+        grouped = {}
+        for row in rows:
+            grouped.setdefault(row.problem_revision_id, []).append(row)
+        for problem_id, attempts in grouped.items():
+            def score(row):
+                return row.manual_score_override if row.manual_score_override is not None else (row.score or 0.0)
+            policy = attempts[0].scoring_policy
+            if policy == "last":
+                chosen = attempts[-1]
+            elif policy == "first_accepted":
+                chosen = next((a for a in attempts if a.verdict == Verdict.ACCEPTED), None)
+            else:
+                chosen = max(attempts, key=lambda a: (score(a), a.verdict == Verdict.ACCEPTED))
+            if chosen and score(chosen) >= 100 and (chosen.verdict == Verdict.ACCEPTED or chosen.manual_score_override is not None):
+                passed_problems.add(problem_id)
+    passed = {i.id for i in task_items if i.problem_revision_id in passed_problems}
+    for model, kind in ((QuizAttempt, LearningItemType.QUIZ), (OgeAttempt, LearningItemType.OGE_TASK),
+                        (EgeAttempt, LearningItemType.EGE_TASK)):
+        ids = {i.id for i in items if i.type == kind}
+        if ids:
+            from sqlalchemy import func
+            passed.update(item_id for (item_id,) in
+                          db.query(model.item_id).filter(model.user_id == user_id, model.item_id.in_(ids))
+                          .group_by(model.item_id).having(func.max(model.score) >= 100).all())
+    project_ids = {i.id for i in items if i.type == LearningItemType.PROJECT}
+    if project_ids:
+        rows = (db.query(ProjectSubmission.learning_item_id, ProjectSubmission.status)
+                .filter(ProjectSubmission.user_id == user_id, ProjectSubmission.learning_item_id.in_(project_ids))
+                .order_by(ProjectSubmission.attempt_number.desc(), ProjectSubmission.id.desc()).all())
+        seen = set()
+        for item_id, status in rows:
+            if item_id not in seen and status == ProjectSubmissionStatus.ACCEPTED:
+                passed.add(item_id)
+            seen.add(item_id)
+    return passed
+
+
 def recompute_progress_for_quiz_attempt(db: Session, attempt: QuizAttempt) -> None:
     """Аналог recompute_progress_for_submission (GRD-005) для теста —
     вызывается сразу после сохранения попытки (подсчёт синхронный, без

@@ -45,6 +45,7 @@ from app.schemas import (
 from app.services.lms_client import notify_course_webhook
 from app.services.oge_checker import check_oge_answer
 from app.services.progress_calc import (
+    passed_item_ids,
     is_item_passed,
     is_item_unlocked,
     recompute_progress_for_quiz_attempt,
@@ -264,8 +265,12 @@ def _propagate_structural_completion(nodes: list[LearningItemTree]) -> bool:
 
 def build_student_tree(db: Session, user_id: int, items: list[LearningItem]) -> list[LearningItemTree]:
     items_by_id = {i.id: i for i in items}
-    unlocked_ids = {i.id for i in items if is_item_unlocked(db, user_id, i, items_by_id)}
-    completed_ids = {i.id for i in items if is_item_passed(db, user_id, i)}
+    completed_ids = passed_item_ids(db, user_id, items)
+    unlocked_ids = {
+        i.id for i in items
+        if not (after_id := (i.unlock_rules or {}).get("after_item_id"))
+        or after_id not in items_by_id or after_id in completed_ids
+    }
     completed_ids.update(
         row.item_id
         for row in db.query(ItemCompletion.item_id).filter(
