@@ -40,10 +40,10 @@ def course_overview(db: Session, course_id: int) -> dict:
     )
     enrolled_count = len(enrollments)
 
-    progresses = db.query(Progress).filter(Progress.course_id == course_id).all()
+    progresses = db.query(Progress).filter(Progress.course_id == course_id, Progress.user_id.in_([e.user_id for e in enrollments])).all()
     progress_by_user = {p.user_id: p for p in progresses}
     completed_count = sum(1 for p in progresses if p.total_items and p.completed_items >= p.total_items)
-    percents = [p.percent for p in progresses]
+    percents = [p.percent for p in progresses] + [0.0] * (enrolled_count - len(progresses))
     avg_score = round(sum(percents) / len(percents), 1) if percents else 0.0
     median_score = round(median(percents), 1) if percents else 0.0
 

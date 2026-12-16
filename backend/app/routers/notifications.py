@@ -1,7 +1,7 @@
 """NTF-001/003: список внутренних уведомлений ученика и управление
 необязательными типами (обязательные — MANDATORY_NOTIFICATION_TYPES —
 нельзя отключить)."""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -15,13 +15,19 @@ router = APIRouter()
 @router.get("/notifications", response_model=list[NotificationOut])
 def list_notifications(
     unread_only: bool = False,
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     query = db.query(Notification).filter(Notification.user_id == user.id)
     if unread_only:
         query = query.filter(Notification.is_read.is_(False))
-    return query.order_by(Notification.created_at.desc()).limit(50).all()
+    return query.order_by(Notification.created_at.desc(), Notification.id.desc()).offset(offset).limit(50).all()
+
+
+@router.get("/notifications/unread-count")
+def unread_count(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return {"count": db.query(Notification).filter_by(user_id=user.id, is_read=False).count()}
 
 
 @router.put("/notifications/{notification_id}/read")

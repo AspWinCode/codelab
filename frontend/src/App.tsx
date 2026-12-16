@@ -17,22 +17,45 @@ function NotificationsMenu() {
   const [prefs, setPrefs] = useState<NotificationPreference[]>([]);
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
 
-  useEffect(() => {
-    api.notifications().then(setNotifications).catch(() => {});
-    api.notificationPreferences().then(setPrefs).catch(() => {});
-  }, []);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [noticeError, setNoticeError] = useState('');
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const perform = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setNoticeError('');
+    try {
+      await action();
+    } catch {
+      setNoticeError('Не удалось обновить уведомления. Попробуйте ещё раз.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const markRead = async (id: number) => {
-    await api.markNotificationRead(id).catch(() => {});
+  const load = (offset: number) => perform(async () => {
+    const [page, total, preferences] = await Promise.all([
+      api.notifications(offset), api.unreadCount(), api.notificationPreferences(),
+    ]);
+    setNotifications((prev) => offset ? [...prev, ...page] : page);
+    setHasMore(page.length === 50);
+    setUnreadCount(total.count);
+    setPrefs(preferences);
+  });
+  useEffect(() => { void load(0); }, []);
+
+  const markRead = (id: number) => perform(async () => {
+    await api.markNotificationRead(id);
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-  };
+    setUnreadCount((count) => Math.max(0, count - 1));
+  });
 
-  const togglePref = async (type: string, enabled: boolean) => {
-    await api.updateNotificationPreference(type, enabled).catch(() => {});
+  const togglePref = (type: string, enabled: boolean) => perform(async () => {
+    await api.updateNotificationPreference(type, enabled);
     setPrefs((prev) => prev.map((p) => (p.type === type ? { ...p, enabled } : p)));
-  };
+  });
 
   return (
     <>
@@ -42,6 +65,8 @@ function NotificationsMenu() {
         </Badge>
       </IconButton>
       <Menu anchorEl={anchorEl} open={!!anchorEl} onClose={() => setAnchorEl(null)} PaperProps={{ sx: { width: 340, maxHeight: 480 } }}>
+        {noticeError && <Alert severity="error" action={<Button onClick={() => load(0)}>Обновить</Button>}>{noticeError}</Alert>}
+        {busy && <LinearProgress />}
         {notifications.length === 0 ? (
           <Box sx={{ p: 2 }}>
             <Typography variant="body2" color="text.secondary">Уведомлений пока нет.</Typography>
@@ -67,6 +92,7 @@ function NotificationsMenu() {
             ))}
           </List>
         )}
+        {hasMore && <Button disabled={busy} onClick={() => load(notifications.length)}>Показать ещё</Button>}
         {prefs.some((p) => !p.mandatory) && (
           <>
             <Divider />
@@ -74,7 +100,7 @@ function NotificationsMenu() {
               {prefs.filter((p) => !p.mandatory).map((p) => (
                 <FormControlLabel
                   key={p.type}
-                  control={<Checkbox size="small" checked={p.enabled} onChange={(e) => togglePref(p.type, e.target.checked)} />}
+                  control={<Checkbox disabled={busy} size="small" checked={p.enabled} onChange={(e) => togglePref(p.type, e.target.checked)} />}
                   label={<Typography variant="body2">Напоминание о дедлайне</Typography>}
                 />
               ))}
@@ -102,25 +128,29 @@ export default function App() {
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  useEffect(() => {
-    api
-      .me()
-      .then((m) => {
-        setMe(m);
-        if (m.role === 'student') {
-          api.dashboard().then(setDashboard).catch(() => {});
-        } else {
-          api.courses().then(setCourses).catch(() => {});
-        }
-      })
-      .catch(() => setError('Не авторизован — войдите через портал (SSO)'));
-  }, []);
+  const [loading, setLoading] = useState(true);
+  const loadCourses = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const m = await api.me();
+      setMe(m);
+      if (m.role === 'student') setDashboard(await api.dashboard());
+      else setCourses(await api.courses());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось загрузить курсы');
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { void loadCourses(); }, []);
+  if (loading) return <Layout><LinearProgress /></Layout>;
 
   if (error) {
     return (
       <Layout>
         <Container maxWidth="sm" sx={{ pt: 10 }}>
-          <Alert severity="warning">{error}</Alert>
+          <Alert severity="warning" action={<Button onClick={loadCourses}>Повторить</Button>}>{error}</Alert>
         </Container>
       </Layout>
     );

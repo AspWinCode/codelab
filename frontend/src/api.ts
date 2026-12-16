@@ -99,7 +99,7 @@ export interface QuizAttempt {
 export interface OgeAttempt {
   id: number;
   item_id: number;
-  score: number;
+  score: number | null;
   created_at: string;
   file_original_filename: string | null;
   file_size: number | null;
@@ -362,8 +362,9 @@ export const api = {
     request<ProjectSubmission>(`/projects/submissions/${submissionId}/submit`, { method: 'POST' }),
   projectFileDownloadUrl: (fileId: number) => `${BASE}/projects/files/${fileId}/download`,
 
-  notifications: (unreadOnly = false) =>
-    request<Notification[]>(`/me/notifications${unreadOnly ? '?unread_only=true' : ''}`),
+  notifications: (offset = 0) =>
+    request<Notification[]>(`/me/notifications?offset=${offset}`),
+  unreadCount: () => request<{ count: number }>('/me/notifications/unread-count'),
   markNotificationRead: (id: number) => request(`/me/notifications/${id}/read`, { method: 'PUT' }),
   notificationPreferences: () => request<NotificationPreference[]>('/me/notification-preferences'),
   updateNotificationPreference: (type: string, enabled: boolean) =>

@@ -28,7 +28,7 @@ def _find_next_item(db: Session, user_id: int, course_version_id: int) -> NextIt
     у ученика уже есть доступ (LMS-004)."""
     items = (
         db.query(LearningItem)
-        .filter(LearningItem.course_version_id == course_version_id)
+        .filter(LearningItem.course_version_id == course_version_id, LearningItem.is_archived.is_(False))
         .order_by(LearningItem.position)
         .all()
     )
@@ -54,7 +54,7 @@ def get_dashboard(db: Session = Depends(get_db), user: User = Depends(get_curren
     courses_out = []
     for enrollment in enrollments:
         course = db.query(Course).filter(Course.id == enrollment.course_id).first()
-        if not course or not enrollment.course_version_id:
+        if not course or not (course.active_version_id or enrollment.course_version_id):
             continue
         progress = (
             db.query(Progress)
@@ -68,7 +68,7 @@ def get_dashboard(db: Session = Depends(get_db), user: User = Depends(get_curren
             completed_items=progress.completed_items if progress else 0,
             total_items=progress.total_items if progress else 0,
             deadline=enrollment.ends_at,
-            next_item=_find_next_item(db, user.id, enrollment.course_version_id),
+            next_item=_find_next_item(db, user.id, course.active_version_id or enrollment.course_version_id),
             last_item_id=enrollment.last_item_id,
         ))
 

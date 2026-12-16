@@ -82,8 +82,7 @@ def test_delete_published_course_with_tasks_is_rejected(client):
         headers={"X-LP-Signature": sig},
     )
 
-    # Добавление элемента автоматически публикует курс, поэтому удаление
-    # опубликованного курса должно быть запрещено вместе с его задачами.
+    assert client.post(f"/api/lms-admin/courses/{course['id']}/publish?{qs}", headers={"X-LP-Signature": sig}).status_code == 200
     resp = client.delete(f"/api/lms-admin/courses/{course['id']}?{qs}", headers={"X-LP-Signature": sig})
     assert resp.status_code == 409
 

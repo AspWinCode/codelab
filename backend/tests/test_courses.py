@@ -28,11 +28,10 @@ def test_course_tree_and_publish_flow(client, db_session):
         "problem_revision_id": task["id"], "position": 0,
     }).json()
 
-    # Изменения элементов автоматически публикуются, поэтому студент видит
-    # актуальную версию сразу после добавления элемента.
+    # До явной публикации черновик ученику не виден.
     as_user(client, student)
     resp = client.get(f"/api/courses/{course['id']}/tree")
-    assert resp.status_code == 200
+    assert resp.status_code == 404
 
     as_user(client, methodist)
     tree = client.get(f"/api/courses/{course['id']}/tree").json()

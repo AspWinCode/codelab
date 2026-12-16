@@ -217,7 +217,7 @@ class OgeAnswerIn(BaseModel):
 class OgeAttemptOut(BaseModel):
     id: int
     item_id: int
-    score: float
+    score: Optional[float]
     created_at: datetime
     file_original_filename: Optional[str] = None
     file_size: Optional[int] = None
@@ -232,7 +232,7 @@ class OgeAttemptOut(BaseModel):
 class EgeAttemptOut(BaseModel):
     id: int
     item_id: int
-    score: float
+    score: Optional[float]
     created_at: datetime
     correct_answer: Optional[str] = None
     explanation: Optional[str] = None

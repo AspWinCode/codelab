@@ -1,15 +1,4 @@
-"""Этап 10 (ТЗ) — история изменений курса: GET .../changes.
-
-Важная особенность ЭТОГО проекта: публикация курса автоматическая после
-КАЖДОЙ правки методиста (auto_publish_item, см. course_admin.py — решение
-2026-10-xx, см. README) — то есть черновик и активная (опубликованная)
-версия почти всегда совпадают, а каждая правка сама по себе уже создаёт
-новую опубликованную версию с собственной записью в AuditEvent (actor_id,
-created_at). Поэтому "история изменений" здесь — не диф "черновик против
-опубликованного" (он почти всегда пуст и ничего не скажет методисту), а
-список дифов между ПОСЛЕДОВАТЕЛЬНЫМИ опубликованными версиями: каждая такая
-пара — это ровно одна правка методиста, с точным автором и датой ИЗ
-AuditEvent этой публикации, а не из эвристики."""
+"""История изменений между последовательными опубликованными версиями."""
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Optional
@@ -97,6 +86,8 @@ def _diff_versions(from_items: list[LearningItem], to_items: list[LearningItem])
         field_changes: list[FieldChange] = []
         for attr in TRACKED_FIELDS:
             old_v, new_v = _normalize(getattr(f_item, attr)), _normalize(getattr(t_item, attr))
+            if attr == "unlock_rules" and old_v and old_v.get("after_item_id") in mapping:
+                old_v = {**old_v, "after_item_id": mapping[old_v["after_item_id"]]}
             if old_v != new_v:
                 field_changes.append(FieldChange(field=attr, old_value=old_v, new_value=new_v))
 

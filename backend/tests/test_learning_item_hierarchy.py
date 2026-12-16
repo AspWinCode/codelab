@@ -125,8 +125,8 @@ def test_archive_cascades_to_descendants_and_hides_from_student(client, db_sessi
     from tests.conftest import as_user, make_user
 
     course, qs, sig = _make_course(client)
-    module = _create_item(client, course["id"], qs, sig, type="module", title="M1", position=0).json()
-    topic_task = _create_item(client, course["id"], qs, sig, type="theory", title="Материал", parent_id=module["id"], position=0).json()
+    module = _create_item(client, course["id"], qs, sig, type="module", title="M1", position=0, is_required=False).json()
+    topic_task = _create_item(client, course["id"], qs, sig, type="theory", title="Материал", parent_id=module["id"], position=0, is_required=False).json()
 
     current_module = _current_item(client, course["id"], qs, sig, "M1")
     resp = client.put(
@@ -152,7 +152,7 @@ def test_archive_cascades_to_descendants_and_hides_from_student(client, db_sessi
     # Архивируем снова и публикуем — архивные узлы не должны попасть ученику.
     current_module = _current_item(client, course["id"], qs, sig, "M1")
     client.put(f"/api/lms-admin/items/{current_module['id']}/archive?{qs}", json={"archived": True}, headers={"X-LP-Signature": sig})
-    client.post(f"/api/lms-admin/courses/{course['id']}/publish?{qs}", headers={"X-LP-Signature": sig})
+    assert client.post(f"/api/lms-admin/courses/{course['id']}/publish?{qs}", headers={"X-LP-Signature": sig}).status_code == 200
 
     student = make_user(db_session, "student", external_ref="lp-student-archive-test")
     as_user(client, student)

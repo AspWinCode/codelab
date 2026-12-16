@@ -34,6 +34,10 @@ export default function ItemEditorPage() {
   const [loadError, setLoadError] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dirtyRef = useRef(false);
+  const revision = useRef(0);
+  const saving = useRef(false);
+  const latestSave = useRef<() => void>(() => {});
+  const answerDirty = useRef(false);
 
   useEffect(() => {
     api.getItem(Number(itemId)).then((i) => {
@@ -45,24 +49,45 @@ export default function ItemEditorPage() {
   }, [itemId]);
 
   const save = useCallback(async () => {
-    if (!item || !dirtyRef.current) return;
+    if (!item || !dirtyRef.current || saving.current) return;
+    const sent = revision.current;
+    saving.current = true;
     setStatus('saving');
     try {
-      await api.updateItem(item.id, { title, content, ...(item.type === 'oge_task' ? { oge_answer: ogeAnswer } : {}) });
-      dirtyRef.current = false;
-      setStatus('saved');
+      await api.updateItem(item.id, {
+        title, content, ...(answerDirty.current ? { oge_answer: ogeAnswer } : {}),
+      });
+      if (sent === revision.current) {
+        dirtyRef.current = false;
+        answerDirty.current = false;
+        setStatus('saved');
+      }
     } catch {
       setStatus('error');
+    } finally {
+      saving.current = false;
+      if (sent !== revision.current) latestSave.current();
     }
-  }, [item, title, content]);
+  }, [item, title, content, ogeAnswer]);
 
-  // EDT-006: автосохранение по таймеру и при уходе со страницы/потере фокуса поля.
+  useEffect(() => { latestSave.current = save; }, [save]);
   useEffect(() => {
-    const timer = setInterval(save, AUTOSAVE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [save]);
+    const timer = setInterval(() => latestSave.current(), AUTOSAVE_INTERVAL_MS);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirtyRef.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, []);
 
   const markDirty = () => {
+    revision.current++;
     dirtyRef.current = true;
     setStatus('idle');
   };
@@ -71,6 +96,7 @@ export default function ItemEditorPage() {
     const el = textareaRef.current;
     if (!el) {
       setContent((c) => c + text);
+      markDirty();
       return;
     }
     const start = selection?.start ?? el.selectionStart;
@@ -181,7 +207,7 @@ export default function ItemEditorPage() {
             label="Правильный ответ"
             helperText="Число, которое будет проверяться без показа ученику. Допускается точка или запятая."
             value={ogeAnswer}
-            onChange={(e) => { setOgeAnswer(e.target.value); markDirty(); }}
+            onChange={(e) => { setOgeAnswer(e.target.value); answerDirty.current = true; markDirty(); }}
             onBlur={save}
             sx={{ mb: 2 }}
           />

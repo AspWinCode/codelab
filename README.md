@@ -263,8 +263,8 @@ API — `/api/lms-admin/*` (`app/routers/lms_admin.py`), вызываемый б
 | `GET /api/lms-admin/environments` | реестр окружений исполнения — язык/статус/разрешённые библиотеки (ADM-001) |
 | `GET/POST /api/lms-admin/courses` | список курсов / создание |
 | `POST /api/lms-admin/courses/{id}/tasks`, `GET/PUT /api/lms-admin/tasks/{id}` | создать/получить/отредактировать задачу (правка — на месте, не новая ревизия) |
-| `POST /api/lms-admin/courses/{id}/items`, `PUT/DELETE /api/lms-admin/items/{id}` | дерево курса (удаление — каскадно всё поддерево) |
-| `PUT /api/lms-admin/items/{id}/archive` | архивация/разархивация узла — каскадно на поддерево |
+| `POST /api/lms-admin/courses/{id}/items`, `PUT/DELETE /api/lms-admin/items/{id}` | изменение черновика без публикации. Для одновременной публикации всей версии передайте `publish=true`. Удаление каскадное |
+| `PUT /api/lms-admin/items/{id}/archive` | архивация/разархивация поддерева в черновике. Публикация только при `publish=true` |
 | `POST /api/lms-admin/uploads` | изображения из rich-text редактора (EDT-002/008) |
 | `POST /api/lms-admin/courses/{id}/import-package/preview` | проверка JSON-пакета курса и приложенных ассетов без создания элементов |
 | `POST /api/lms-admin/courses/{id}/import-package` | создание пакета в черновике; `publish=true` — публикация после общей валидации |

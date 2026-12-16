@@ -95,9 +95,6 @@ async def update_task(
     course_admin.get_task_or_404(db, problem_revision_id)
     _ensure_task_owner(db, problem_revision_id, user)
     result = course_admin.update_task(db, problem_revision_id, payload)
-    course = course_admin.get_course_for_task(db, problem_revision_id)
-    if course:
-        await course_admin.publish_course(db, course.id, actor_id=user.id)
     return result
 
 
@@ -128,6 +125,14 @@ def my_quiz_attempts(item_id: int, db: Session = Depends(get_db), user: User = D
     return course_admin.get_quiz_attempts(db, item_id, user.id)
 
 
+def _student_attempt(attempt):
+    out = OgeAttemptOut if isinstance(attempt, OgeAttempt) else EgeAttemptOut
+    result = out.model_validate(attempt)
+    if not attempt.item.oge_show_result_immediately:
+        result.score = result.correct_answer = result.explanation = None
+    return result
+
+
 @router.post("/oge/{item_id}/attempts", response_model=OgeAttemptOut)
 async def submit_oge_attempt(
     item_id: int,
@@ -139,24 +144,27 @@ async def submit_oge_attempt(
     """Файл — необязательное приложение к автоответу (например, фото решения
     на бумаге), сам он не проверяется и не влияет на score (см. models.py::OgeAttempt)."""
     saved = await save_oge_file(file.filename or "", file.content_type or "", file.read) if file else None
-    return course_admin.submit_oge_attempt(db, item_id, user.id, answer, file=saved, file_original_filename=file.filename if file else None)
+    attempt = course_admin.submit_oge_attempt(db, item_id, user.id, answer, file=saved, file_original_filename=file.filename if file else None)
+    return _student_attempt(attempt)
 
 
 @router.get("/oge/{item_id}/attempts", response_model=list[OgeAttemptOut])
 def my_oge_attempts(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return db.query(OgeAttempt).filter(
+    attempts = db.query(OgeAttempt).filter(
         OgeAttempt.item_id == item_id, OgeAttempt.user_id == user.id
     ).order_by(OgeAttempt.created_at.desc()).all()
+    return [_student_attempt(attempt) for attempt in attempts]
 
 
 @router.post("/ege/{item_id}/attempts", response_model=EgeAttemptOut)
 def submit_ege_attempt(item_id: int, answer: str = Form(...), db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return course_admin.submit_ege_attempt(db, item_id, user.id, answer)
+    return _student_attempt(course_admin.submit_ege_attempt(db, item_id, user.id, answer))
 
 
 @router.get("/ege/{item_id}/attempts", response_model=list[EgeAttemptOut])
 def my_ege_attempts(item_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return db.query(EgeAttempt).filter(EgeAttempt.item_id == item_id, EgeAttempt.user_id == user.id).order_by(EgeAttempt.created_at.desc()).all()
+    attempts = db.query(EgeAttempt).filter(EgeAttempt.item_id == item_id, EgeAttempt.user_id == user.id).order_by(EgeAttempt.created_at.desc()).all()
+    return [_student_attempt(attempt) for attempt in attempts]
 
 
 @router.get("/oge/attempts/{attempt_id}/file")
@@ -184,7 +192,7 @@ async def create_item(
 ):
     course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), user)
     result = course_admin.create_item(db, course_id, payload)
-    return await course_admin.auto_publish_item(db, course_id, result.id, actor_id=user.id)
+    return result
 
 
 @router.get("/items/{item_id}", response_model=LearningItemOut)
@@ -205,7 +213,7 @@ async def update_item(
     _, course = course_admin.get_course_for_item(db, item_id)
     course_admin.ensure_course_owner(course, user)
     result = course_admin.update_item(db, item_id, payload)
-    return await course_admin.auto_publish_item(db, course.id, result.id, actor_id=user.id)
+    return result
 
 
 @router.delete("/items/{item_id}")
@@ -213,7 +221,6 @@ async def delete_item(item_id: int, db: Session = Depends(get_db), user: User = 
     _, course = course_admin.get_course_for_item(db, item_id)
     course_admin.ensure_course_owner(course, user)
     course_admin.delete_item(db, item_id)
-    await course_admin.publish_course(db, course.id, actor_id=user.id)
     return {"ok": True}
 
 
@@ -227,7 +234,7 @@ async def archive_item(
     _, course = course_admin.get_course_for_item(db, item_id)
     course_admin.ensure_course_owner(course, user)
     result = course_admin.set_item_archived(db, item_id, payload.archived)
-    return await course_admin.auto_publish_item(db, course.id, result.id, actor_id=user.id)
+    return result
 
 
 @router.get("/{course_id}/tree", response_model=list[LearningItemTree])
@@ -417,13 +424,6 @@ def get_course_validation(course_id: int, db: Session = Depends(get_db), user: U
 @router.post("/{course_id}/publish", response_model=CourseOut)
 async def publish_course(course_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("methodist", "admin"))):
     course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), user)
-    normalize_draft_positions(db, course_id)
-    errors = validate_course_before_publish(db, course_id)
-    if errors:
-        raise HTTPException(
-            status_code=422,
-            detail={"valid": False, "errors": [e.__dict__ for e in errors], "warnings": []},
-        )
     return await course_admin.publish_course(db, course_id, actor_id=user.id)
 
 

@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session
 from app.models import (
     Course,
     Enrollment,
+    EnrollmentStatus,
+    CourseVersion,
+    ItemCompletion,
     LearningItem,
     LearningItemType,
     NotificationType,
@@ -181,15 +184,22 @@ def is_item_unlocked(db: Session, user_id: int, item: LearningItem, items_by_id:
         return True
     predecessor = items_by_id.get(after_id)
     if not predecessor:
+        return False
+    if db.query(ItemCompletion.id).filter_by(user_id=user_id, item_id=after_id).first():
         return True
     return is_item_passed(db, user_id, predecessor)
 
 
 def passed_item_ids(db: Session, user_id: int, items: list[LearningItem]) -> set[int]:
+    return _item_results(db, user_id, items)[0]
+
+
+def _item_results(db: Session, user_id: int, items: list[LearningItem]) -> tuple[set[int], dict[int, float]]:
     """Load completion for a course in batches. Keep the same scoring rules as is_item_passed."""
     task_items = [i for i in items if i.type == LearningItemType.TASK and i.problem_revision_id]
     problem_ids = {i.problem_revision_id for i in task_items}
     passed_problems = set()
+    problem_scores = {}
     if problem_ids:
         rows = (db.query(Submission.problem_revision_id, Submission.verdict, Submission.score,
                          Submission.manual_score_override, ProblemRevision.scoring_policy)
@@ -210,89 +220,84 @@ def passed_item_ids(db: Session, user_id: int, items: list[LearningItem]) -> set
                 chosen = next((a for a in attempts if a.verdict == Verdict.ACCEPTED), None)
             else:
                 chosen = max(attempts, key=lambda a: (score(a), a.verdict == Verdict.ACCEPTED))
+            if chosen:
+                problem_scores[problem_id] = score(chosen)
             if chosen and score(chosen) >= 100 and (chosen.verdict == Verdict.ACCEPTED or chosen.manual_score_override is not None):
                 passed_problems.add(problem_id)
     passed = {i.id for i in task_items if i.problem_revision_id in passed_problems}
+    scores = {i.id: problem_scores[i.problem_revision_id] for i in task_items if i.problem_revision_id in problem_scores}
     for model, kind in ((QuizAttempt, LearningItemType.QUIZ), (OgeAttempt, LearningItemType.OGE_TASK),
                         (EgeAttempt, LearningItemType.EGE_TASK)):
         ids = {i.id for i in items if i.type == kind}
         if ids:
             from sqlalchemy import func
-            passed.update(item_id for (item_id,) in
-                          db.query(model.item_id).filter(model.user_id == user_id, model.item_id.in_(ids))
-                          .group_by(model.item_id).having(func.max(model.score) >= 100).all())
+            best = (db.query(model.item_id, func.max(model.score))
+                    .filter(model.user_id == user_id, model.item_id.in_(ids))
+                    .group_by(model.item_id).all())
+            scores.update(best)
+            passed.update(item_id for item_id, score_value in best if score_value >= 100)
     project_ids = {i.id for i in items if i.type == LearningItemType.PROJECT}
     if project_ids:
-        rows = (db.query(ProjectSubmission.learning_item_id, ProjectSubmission.status)
+        rows = (db.query(ProjectSubmission.learning_item_id, ProjectSubmission.status, ProjectSubmission.score)
                 .filter(ProjectSubmission.user_id == user_id, ProjectSubmission.learning_item_id.in_(project_ids))
                 .order_by(ProjectSubmission.attempt_number.desc(), ProjectSubmission.id.desc()).all())
         seen = set()
-        for item_id, status in rows:
+        for item_id, status, points in rows:
             if item_id not in seen and status == ProjectSubmissionStatus.ACCEPTED:
                 passed.add(item_id)
+                scores[item_id] = points if points is not None else 100.0
             seen.add(item_id)
-    return passed
+    return passed, scores
+
+
+def _matching_enrollments(db: Session, user_id: int, version_ids: set[int]):
+    """Resolve legacy assignments against the same published version as the tree."""
+    if not version_ids:
+        return
+    rows = (db.query(Enrollment, Course.active_version_id)
+            .join(Course, Course.id == Enrollment.course_id)
+            .filter(Enrollment.user_id == user_id,
+                    Course.id.in_(db.query(CourseVersion.course_id).filter(CourseVersion.id.in_(version_ids))))
+            .all())
+    for enrollment, active_id in rows:
+        if active_id and enrollment.status == EnrollmentStatus.ACTIVE:
+            if active_id not in version_ids:
+                continue
+            enrollment.course_version_id = active_id
+        if enrollment.course_version_id in version_ids:
+            yield enrollment
+
+
+def _update_item_progress(db: Session, user_id: int, item_id: int, *, remember=False) -> None:
+    item = db.get(LearningItem, item_id)
+    if not item:
+        return
+    for enrollment in _matching_enrollments(db, user_id, {item.course_version_id}):
+        if remember:
+            enrollment.last_item_id = item.id
+        _recompute_course_progress(db, enrollment)
 
 
 def recompute_progress_for_quiz_attempt(db: Session, attempt: QuizAttempt) -> None:
-    """Аналог recompute_progress_for_submission (GRD-005) для теста —
-    вызывается сразу после сохранения попытки (подсчёт синхронный, без
-    очереди воркера, см. submissions.py)."""
-    item = db.query(LearningItem).filter(LearningItem.id == attempt.item_id).first()
-    if not item:
-        return
-    enrollments = (
-        db.query(Enrollment)
-        .filter(Enrollment.user_id == attempt.user_id, Enrollment.course_version_id == item.course_version_id)
-        .all()
-    )
-    for enrollment in enrollments:
-        _recompute_course_progress(db, enrollment)
+    _update_item_progress(db, attempt.user_id, attempt.item_id)
 
 
 def recompute_progress_for_project(db: Session, submission: ProjectSubmission) -> None:
-    """Аналог recompute_progress_for_submission для проекта — вызывается
-    после решения тренера (принято/на доработку), см.
-    app/services/project_admin.py::apply_project_review."""
-    item = db.query(LearningItem).filter(LearningItem.id == submission.learning_item_id).first()
-    if not item:
-        return
-    enrollments = (
-        db.query(Enrollment)
-        .filter(Enrollment.user_id == submission.user_id, Enrollment.course_version_id == item.course_version_id)
-        .all()
-    )
-    for enrollment in enrollments:
-        _recompute_course_progress(db, enrollment)
+    _update_item_progress(db, submission.user_id, submission.learning_item_id)
 
 
 def recompute_progress_for_submission(db: Session, submission: Submission) -> None:
-    """GRD-005: достижение/отзыв результата пересчитывает прогресс курса.
-    Вызывается после того, как посылка получила статус done (воркером) или
-    после ручной корректировки оценки (PUT /submissions/{id}/grade)."""
-    items = (
-        db.query(LearningItem)
-        .filter(LearningItem.problem_revision_id == submission.problem_revision_id)
-        .all()
-    )
-    version_ids = {i.course_version_id for i in items}
-    if not version_ids:
-        return
-
-    enrollments = (
-        db.query(Enrollment)
-        .filter(Enrollment.user_id == submission.user_id, Enrollment.course_version_id.in_(version_ids))
-        .all()
-    )
-    for enrollment in enrollments:
+    versions = db.query(LearningItem.course_version_id).filter_by(problem_revision_id=submission.problem_revision_id)
+    for enrollment in _matching_enrollments(db, submission.user_id, {v for v, in versions}):
         _recompute_course_progress(db, enrollment)
 
 
-def _recompute_course_progress(db: Session, enrollment: Enrollment) -> None:
+def _recompute_course_progress(db: Session, enrollment: Enrollment, *, commit: bool = True) -> None:
     gradable_items = (
         db.query(LearningItem)
         .filter(
             LearningItem.course_version_id == enrollment.course_version_id,
+            LearningItem.is_archived.is_(False),
             LearningItem.type.in_([
                 LearningItemType.TASK,
                 LearningItemType.QUIZ,
@@ -309,17 +314,9 @@ def _recompute_course_progress(db: Session, enrollment: Enrollment) -> None:
     ]
 
     total = len(required_items)
-    completed = 0
-    points = 0.0
-    for item in required_items:
-        score = _resolve_official_item_score(db, enrollment.user_id, item)
-        if score is not None:
-            points += score * item.weight  # очки — по фактическому баллу, в т.ч. частичному
-        # Не "score >= 100" напрямую — у проекта критерий прохождения
-        # это статус "принято", а не обязательно полный балл (см.
-        # is_item_passed/_resolve_official_item_score выше).
-        if is_item_passed(db, enrollment.user_id, item):
-            completed += 1
+    passed, scores = _item_results(db, enrollment.user_id, required_items)
+    completed = len(passed)
+    points = sum(scores.get(item.id, 0) * item.weight for item in required_items)
 
     progress = (
         db.query(Progress)
@@ -334,35 +331,16 @@ def _recompute_course_progress(db: Session, enrollment: Enrollment) -> None:
     progress.total_items = total
     progress.percent = round(100 * completed / total, 2) if total else 0.0
     progress.points = int(points)
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def recompute_progress_for_oge_attempt(db: Session, attempt: OgeAttempt) -> None:
-    item = db.query(LearningItem).filter(LearningItem.id == attempt.item_id).first()
-    if not item:
-        return
-    enrollments = db.query(Enrollment).filter(
-        Enrollment.user_id == attempt.user_id,
-        Enrollment.course_version_id == item.course_version_id,
-    ).all()
-    for enrollment in enrollments:
-        enrollment.last_item_id = item.id
-        _recompute_course_progress(db, enrollment)
-    db.commit()
+    _update_item_progress(db, attempt.user_id, attempt.item_id, remember=True)
 
 
 def recompute_progress_for_ege_attempt(db: Session, attempt: EgeAttempt) -> None:
-    item = db.query(LearningItem).filter(LearningItem.id == attempt.item_id).first()
-    if not item:
-        return
-    enrollments = db.query(Enrollment).filter(
-        Enrollment.user_id == attempt.user_id,
-        Enrollment.course_version_id == item.course_version_id,
-    ).all()
-    for enrollment in enrollments:
-        enrollment.last_item_id = item.id
-        _recompute_course_progress(db, enrollment)
-    db.commit()
+    _update_item_progress(db, attempt.user_id, attempt.item_id, remember=True)
 
 
 def apply_manual_grade(db: Session, submission_id: int, score: float, comment: str) -> Submission:

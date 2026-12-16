@@ -18,6 +18,7 @@ from app.models import (
     CourseVersion,
     Draft,
     Enrollment,
+    EnrollmentStatus,
     ItemCompletion, LearningItem,
     LearningItemType,
     ProblemRevision,
@@ -46,6 +47,7 @@ from app.services.lms_client import notify_course_webhook
 from app.services.oge_checker import check_oge_answer
 from app.services.progress_calc import (
     passed_item_ids,
+    _recompute_course_progress,
     is_item_passed,
     is_item_unlocked,
     recompute_progress_for_quiz_attempt,
@@ -163,7 +165,10 @@ def get_draft_status(db: Session, course_id: int) -> dict:
             continue
         represented_active_ids.add(active_item.id)
         for field in comparable:
-            if getattr(draft_item, field) != getattr(active_item, field):
+            value = getattr(draft_item, field)
+            if field == "unlock_rules" and value and value.get("after_item_id") in draft_by_id:
+                value = {**value, "after_item_id": draft_by_id[value["after_item_id"]].source_item_id}
+            if value != getattr(active_item, field):
                 has_changes = True
                 break
         if draft_item.parent_id:
@@ -263,14 +268,31 @@ def _propagate_structural_completion(nodes: list[LearningItemTree]) -> bool:
     return any_completed
 
 
+def _legacy_prerequisites(db: Session, items: list[LearningItem]) -> dict[int, int]:
+    """Resolve stale prerequisite IDs through unique clone ancestry in this course."""
+    current = {i.id for i in items}
+    missing = {(i.unlock_rules or {}).get("after_item_id") for i in items} - current - {None}
+    if not missing:
+        return {}
+    version = db.get(CourseVersion, items[0].course_version_id)
+    parents = dict(db.query(LearningItem.id, LearningItem.source_item_id)
+                   .join(CourseVersion, CourseVersion.id == LearningItem.course_version_id)
+                   .filter(CourseVersion.course_id == version.course_id).all())
+    candidates: dict[int, set[int]] = {}
+    for item in items:
+        ancestor = parents.get(item.id)
+        seen = set()
+        while ancestor in parents and ancestor not in seen:
+            if ancestor in missing:
+                candidates.setdefault(ancestor, set()).add(item.id)
+            seen.add(ancestor)
+            ancestor = parents.get(ancestor)
+    return {old: next(iter(matches)) for old, matches in candidates.items() if len(matches) == 1}
+
+
 def build_student_tree(db: Session, user_id: int, items: list[LearningItem]) -> list[LearningItemTree]:
     items_by_id = {i.id: i for i in items}
     completed_ids = passed_item_ids(db, user_id, items)
-    unlocked_ids = {
-        i.id for i in items
-        if not (after_id := (i.unlock_rules or {}).get("after_item_id"))
-        or after_id not in items_by_id or after_id in completed_ids
-    }
     completed_ids.update(
         row.item_id
         for row in db.query(ItemCompletion.item_id).filter(
@@ -278,11 +300,19 @@ def build_student_tree(db: Session, user_id: int, items: list[LearningItem]) -> 
             ItemCompletion.item_id.in_(items_by_id),
         ).all()
     )
+    legacy = _legacy_prerequisites(db, items)
+    unlocked_ids = {
+        i.id for i in items
+        if not (after_id := (i.unlock_rules or {}).get("after_item_id"))
+        or legacy.get(after_id, after_id) in completed_ids
+    }
     # Архивация каскадится на всё поддерево при самом действии (см.
     # set_item_archived), поэтому фильтровать по собственному is_archived
     # здесь достаточно — не может остаться неархивный потомок архивного узла.
     visible_items = [i for i in items if not i.is_archived]
-    tree = build_tree(visible_items, unlocked_ids, completed_ids)
+    hidden_results = {i.id for i in visible_items if i.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)
+                      and not i.oge_show_result_immediately}
+    tree = build_tree(visible_items, unlocked_ids, completed_ids - hidden_results)
     _propagate_structural_completion(tree)
     _strip_quiz_answers(tree)
     return tree
@@ -605,7 +635,7 @@ def submit_oge_attempt(
     )
     already_solved = any(a.score >= 100.0 for a in previous_attempts)
     if already_solved and not item.oge_allow_retry_after_success:
-        raise HTTPException(status_code=422, detail="Задание уже решено, повторная попытка недоступна.")
+        raise HTTPException(status_code=422, detail="Повторная попытка недоступна." if not item.oge_show_result_immediately else "Задание уже решено, повторная попытка недоступна.")
     if item.oge_max_attempts is not None and len(previous_attempts) >= item.oge_max_attempts:
         raise HTTPException(status_code=422, detail="Вы использовали все доступные попытки.")
 
@@ -623,7 +653,7 @@ def submit_oge_attempt(
     db.refresh(attempt)
     # Эти поля не хранятся в OgeAttempt: они зависят от настроек конкретного
     # задания и попадают только в ответ текущей отправки.
-    if item.oge_show_correct_answer:
+    if item.oge_show_result_immediately and item.oge_show_correct_answer:
         attempt.correct_answer = _oge_answer_text(item.oge_answer)
     if item.oge_show_result_immediately:
         explanation = (item.oge_answer or {}).get("explanation") if isinstance(item.oge_answer, dict) else None
@@ -638,7 +668,7 @@ def submit_ege_attempt(db: Session, item_id: int, user_id: int, answer: str) -> 
         raise HTTPException(status_code=404, detail="Задание ЕГЭ не найдено")
     attempts = db.query(EgeAttempt).filter(EgeAttempt.item_id == item_id, EgeAttempt.user_id == user_id).all()
     if any(a.score >= 100 for a in attempts) and not item.oge_allow_retry_after_success:
-        raise HTTPException(status_code=422, detail="Задание уже решено, повторная попытка недоступна.")
+        raise HTTPException(status_code=422, detail="Повторная попытка недоступна." if not item.oge_show_result_immediately else "Задание уже решено, повторная попытка недоступна.")
     if item.oge_max_attempts is not None and len(attempts) >= item.oge_max_attempts:
         raise HTTPException(status_code=422, detail="Вы использовали все доступные попытки.")
     is_correct = check_oge_answer(item.oge_answer or {}, str(answer))
@@ -646,7 +676,7 @@ def submit_ege_attempt(db: Session, item_id: int, user_id: int, answer: str) -> 
     db.add(attempt)
     db.commit()
     db.refresh(attempt)
-    if item.oge_show_correct_answer:
+    if item.oge_show_result_immediately and item.oge_show_correct_answer:
         attempt.correct_answer = _oge_answer_text(item.oge_answer)
     if item.oge_show_result_immediately:
         attempt.explanation = (item.oge_answer or {}).get("explanation") if isinstance(item.oge_answer, dict) else None
@@ -776,7 +806,7 @@ def update_item(db: Session, item_id: int, payload: LearningItemUpdate) -> Learn
         raw = updates["oge_answer"]
         # model_dump() уже развернул OgeAnswerIn в dict; str — старый плоский
         # формат, оборачиваем как раньше (ТЗ п.16.9 — обратная совместимость).
-        updates["oge_answer"] = {"answer": raw.strip()} if isinstance(raw, str) else raw
+        updates["oge_answer"] = {**(item.oge_answer or {}), "answer": raw.strip()} if isinstance(raw, str) else raw
     if "parent_id" in updates or "type" in updates:
         new_parent_id = updates.get("parent_id", item.parent_id)
         if new_parent_id == item_id:
@@ -888,7 +918,23 @@ def _carry_over_student_data(db: Session, old_version_id: int, new_version_id: i
     if not mapping:
         return
 
+    old_by_id = {i.id: i for i in old_items}
+    new_by_id = {i.id: i for i in new_items}
     for old_id, new_id in mapping.items():
+        old, new = old_by_id.get(old_id), new_by_id[new_id]
+        if old is None or old.type != new.type:
+            continue
+        model = {LearningItemType.OGE_TASK: OgeAttempt, LearningItemType.EGE_TASK: EgeAttempt,
+                 LearningItemType.QUIZ: QuizAttempt}.get(old.type)
+        if model:
+            # Preserve attempts and limits only for the same assessment.
+            if (old.content, old.description, old.quiz_questions, old.oge_answer) != (
+                new.content, new.description, new.quiz_questions, new.oge_answer
+            ):
+                continue
+            db.query(model).filter(model.item_id == old_id).update(
+                {"item_id": new_id}, synchronize_session=False
+            )
         db.query(ProjectSubmission).filter(ProjectSubmission.learning_item_id == old_id).update(
             {"learning_item_id": new_id}, synchronize_session=False
         )
@@ -901,16 +947,23 @@ def _carry_over_student_data(db: Session, old_version_id: int, new_version_id: i
 
 
 async def publish_course(db: Session, course_id: int, actor_id: int | None) -> Course:
-    """LMS-005/006: текущий черновик становится неизменяемой опубликованной
-    версией (published_at, course.active_version_id), а для дальнейшего
-    редактирования сразу открывается новый черновик — клон только что
-    опубликованного дерева, чтобы правки не задевали уже назначенное
-    ученикам. Проверка целостности перед публикацией (LMS-010) — TODO."""
-    course = db.query(Course).filter(Course.id == course_id).first()
+    """Validate and promote a draft in the same transaction as student progress."""
+    from app.services.course_validator import normalize_draft_positions, validate_course_before_publish
+    course = db.query(Course).filter(Course.id == course_id).with_for_update().first()
     if not course:
         raise HTTPException(status_code=404, detail="Курс не найден")
-
     draft = get_draft_version(db, course_id)
+    items = db.query(LearningItem).filter_by(course_version_id=draft.id).all()
+    legacy = _legacy_prerequisites(db, items)
+    for item in items:
+        after = (item.unlock_rules or {}).get("after_item_id")
+        if after in legacy:
+            item.unlock_rules = {**item.unlock_rules, "after_item_id": legacy[after]}
+    db.flush()
+    normalize_draft_positions(db, course_id, commit=False)
+    errors = validate_course_before_publish(db, course_id)
+    if errors:
+        raise HTTPException(status_code=422, detail={"valid": False, "errors": [e.__dict__ for e in errors], "warnings": []})
 
     # Переключение active_version_id ниже осиротит ProjectSubmission/
     # ItemCompletion/Enrollment.last_item_id, привязанные к айтемам версии,
@@ -923,6 +976,14 @@ async def publish_course(db: Session, course_id: int, actor_id: int | None) -> C
     draft.published_at = datetime.now(timezone.utc)
     course.active_version_id = draft.id
     course.status = CourseStatus.PUBLISHED
+    db.flush()
+
+    enrollments = (db.query(Enrollment)
+                   .filter(Enrollment.course_id == course_id, Enrollment.status == EnrollmentStatus.ACTIVE)
+                   .populate_existing().all())
+    for enrollment in enrollments:
+        enrollment.course_version_id = draft.id
+        _recompute_course_progress(db, enrollment, commit=False)
     db.flush()
 
     new_version = CourseVersion(course_id=course.id, version_number=draft.version_number + 1)
@@ -962,6 +1023,11 @@ def _clone_items_to_version(db: Session, source_version_id: int, target_version_
         db.flush()
         id_map[old.id] = clone.id
     for old in old_items:
+        after = (old.unlock_rules or {}).get("after_item_id")
+        if after in id_map:
+            db.query(LearningItem).filter(LearningItem.id == id_map[old.id]).update(
+                {"unlock_rules": {**old.unlock_rules, "after_item_id": id_map[after]}}
+            )
         if old.parent_id in id_map:
             db.query(LearningItem).filter(LearningItem.id == id_map[old.id]).update(
                 {"parent_id": id_map[old.parent_id]}

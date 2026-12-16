@@ -167,7 +167,7 @@ def get_task(problem_revision_id: int, db: Session = Depends(get_db), staff: Use
 async def update_task(
     problem_revision_id: int,
     payload: ProblemRevisionCreate,
-    publish: bool = Query(True),
+    publish: bool = Query(False),
     db: Session = Depends(get_db),
     staff: User = Depends(resolve_staff_user),
 ):
@@ -187,7 +187,7 @@ async def update_task(
 async def create_item(
     course_id: int,
     payload: LearningItemCreate,
-    publish: bool = Query(True),
+    publish: bool = Query(False),
     db: Session = Depends(get_db),
     staff: User = Depends(resolve_staff_user),
 ):
@@ -255,7 +255,7 @@ async def do_import_package(
 async def update_item(
     item_id: int,
     payload: LearningItemUpdate,
-    publish: bool = Query(True),
+    publish: bool = Query(False),
     db: Session = Depends(get_db),
     staff: User = Depends(resolve_staff_user),
 ):
@@ -279,7 +279,7 @@ def get_item(item_id: int, db: Session = Depends(get_db), staff: User = Depends(
 
 
 @router.delete("/items/{item_id}")
-async def delete_item(item_id: int, publish: bool = Query(True), db: Session = Depends(get_db), staff: User = Depends(resolve_staff_user)):
+async def delete_item(item_id: int, publish: bool = Query(False), db: Session = Depends(get_db), staff: User = Depends(resolve_staff_user)):
     _, course = course_admin.get_course_for_item(db, item_id)
     course_admin.ensure_course_owner(course, staff)
     course_admin.delete_item(db, item_id)
@@ -292,7 +292,7 @@ async def delete_item(item_id: int, publish: bool = Query(True), db: Session = D
 async def archive_item(
     item_id: int,
     payload: LearningItemArchiveIn,
-    publish: bool = Query(True),
+    publish: bool = Query(False),
     db: Session = Depends(get_db),
     staff: User = Depends(resolve_staff_user),
 ):
@@ -395,13 +395,6 @@ def restore_draft(course_id: int, db: Session = Depends(get_db), staff: User = D
 @router.post("/courses/{course_id}/publish", response_model=CourseOut)
 async def publish_course(course_id: int, db: Session = Depends(get_db), staff: User = Depends(resolve_staff_user)):
     course_admin.ensure_course_owner(course_admin.get_course_or_404(db, course_id), staff)
-    normalize_draft_positions(db, course_id)
-    errors = validate_course_before_publish(db, course_id)
-    if errors:
-        raise HTTPException(
-            status_code=422,
-            detail={"valid": False, "errors": [e.__dict__ for e in errors], "warnings": []},
-        )
     return await course_admin.publish_course(db, course_id, actor_id=staff.id)
 
 

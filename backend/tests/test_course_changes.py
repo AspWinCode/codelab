@@ -1,8 +1,4 @@
-"""Этап 10 (ТЗ): GET .../changes — история изменений курса. Публикация тут
-автоматическая после каждой правки (auto_publish_item), поэтому "диф
-черновик/активная версия" почти всегда пуст — осмысленная история это диф
-между последовательными ОПУБЛИКОВАННЫМИ версиями (см.
-app/services/course_changes.py)."""
+"""История явно опубликованных версий курса."""
 import hashlib
 import hmac
 
@@ -24,7 +20,7 @@ def _make_course(client, qs, sig, title="C"):
 
 
 def _make_item(client, qs, sig, course_id, **kwargs):
-    resp = client.post(f"/api/lms-admin/courses/{course_id}/items?{qs}", json=kwargs, headers={"X-LP-Signature": sig})
+    resp = client.post(f"/api/lms-admin/courses/{course_id}/items?{qs}&publish=true", json=kwargs, headers={"X-LP-Signature": sig})
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -61,7 +57,7 @@ def test_editing_content_appears_as_changed_with_author_and_date(client, db_sess
     _make_item(client, qs, sig, course["id"], type="theory", title="A", content="Старый текст")
 
     item_id = _tree(client, qs, sig, course["id"])[0]["id"]
-    client.put(f"/api/lms-admin/items/{item_id}?{qs}", json={"content": "Новый текст"}, headers={"X-LP-Signature": sig})
+    client.put(f"/api/lms-admin/items/{item_id}?{qs}&publish=true", json={"content": "Новый текст"}, headers={"X-LP-Signature": sig})
 
     changes = _changes(client, qs, sig, course["id"])
     assert len(changes) == 1
@@ -84,7 +80,7 @@ def test_deleting_item_appears_as_removed(client, db_session):
     _make_item(client, qs, sig, course["id"], type="theory", title="A")
 
     item_id = _tree(client, qs, sig, course["id"])[0]["id"]
-    resp = client.request("DELETE", f"/api/lms-admin/items/{item_id}?{qs}", headers={"X-LP-Signature": sig})
+    resp = client.request("DELETE", f"/api/lms-admin/items/{item_id}?{qs}&publish=true", headers={"X-LP-Signature": sig})
     assert resp.status_code == 200, resp.text
 
     changes = _changes(client, qs, sig, course["id"])
@@ -122,7 +118,7 @@ def test_moving_item_between_modules_is_reported_as_parent_id_change(client, db_
     tree = _tree(client, qs, sig, course["id"])
     m2_id = next(n["id"] for n in tree if n["title"] == "M2")
     a_id = next(c["id"] for n in tree if n["title"] == "M1" for c in n["children"])
-    client.put(f"/api/lms-admin/items/{a_id}?{qs}", json={"parent_id": m2_id}, headers={"X-LP-Signature": sig})
+    client.put(f"/api/lms-admin/items/{a_id}?{qs}&publish=true", json={"parent_id": m2_id}, headers={"X-LP-Signature": sig})
 
     changes = _changes(client, qs, sig, course["id"])
     # Каждое отдельное действие методиста (создать M1, создать M2, создать A,
@@ -140,9 +136,9 @@ def test_history_is_ordered_most_recent_first(client, db_session):
     _make_item(client, qs, sig, course["id"], type="theory", title="A", content="v1")
 
     item_id = _tree(client, qs, sig, course["id"])[0]["id"]
-    client.put(f"/api/lms-admin/items/{item_id}?{qs}", json={"content": "v2"}, headers={"X-LP-Signature": sig})
+    client.put(f"/api/lms-admin/items/{item_id}?{qs}&publish=true", json={"content": "v2"}, headers={"X-LP-Signature": sig})
     item_id = _tree(client, qs, sig, course["id"])[0]["id"]
-    client.put(f"/api/lms-admin/items/{item_id}?{qs}", json={"content": "v3"}, headers={"X-LP-Signature": sig})
+    client.put(f"/api/lms-admin/items/{item_id}?{qs}&publish=true", json={"content": "v3"}, headers={"X-LP-Signature": sig})
 
     changes = _changes(client, qs, sig, course["id"])
     assert len(changes) == 2

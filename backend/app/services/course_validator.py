@@ -6,23 +6,14 @@
 элементов и защитные проверки битых ссылок/циклов (на случай ручного
 вмешательства в базу — обычный API создать их не даёт).
 
-validate_course_before_publish() сам по себе ничего не запрещает — вызов
-кладёт результат либо в GET .../validation (методисту для просмотра),
-либо в явный POST .../publish (где он блокирует публикацию при ошибках).
-Он НЕ стоит на внутренних авто-republish вызовах после отдельных правок
-(update_task/delete_item и т.п., см. course_admin.publish_course) — это
-другой, более низкоуровневый механизм переноса черновика в новую версию,
-и блокировать его тут же сломало бы редактирование любого курса, в
-котором уже есть незаконченный элемент где-то в другом месте дерева
-(развязка "сохранить черновик" / "опубликовать" — отдельная задача,
-ТЗ Этап 10)."""
+Проверка обязательна для всех путей публикации."""
 from dataclasses import dataclass
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
 from app.models import LearningItem, LearningItemType
-from app.services.course_admin import get_draft_version, get_course_or_404
+from app.services.course_admin import _legacy_prerequisites, get_draft_version, get_course_or_404
 
 _STEPS_TYPES = frozenset({LearningItemType.SNAP_TASK, LearningItemType.GDEVELOP_TASK, LearningItemType.TURTLE_TASK})
 
@@ -59,6 +50,7 @@ def validate_course_before_publish(db: Session, course_id: int) -> list[Validati
         .all()
     )
     by_id = {i.id: i for i in items}
+    legacy = _legacy_prerequisites(db, items)
     errors: list[ValidationError] = []
 
     for item in items:
@@ -96,13 +88,13 @@ def validate_course_before_publish(db: Session, course_id: int) -> list[Validati
             errors.append(ValidationError(item.id, "ARCHIVED_REQUIRED_ITEM", f"«{item.title}»: обязательный элемент архивирован"))
 
         after_item_id = (item.unlock_rules or {}).get("after_item_id")
-        if after_item_id is not None and after_item_id not in by_id:
+        if after_item_id is not None and after_item_id not in by_id and after_item_id not in legacy:
             errors.append(ValidationError(item.id, "UNLOCK_RULE_INVALID", f"«{item.title}»: unlock_rules ссылается на несуществующий элемент {after_item_id}"))
 
     return errors
 
 
-def normalize_draft_positions(db: Session, course_id: int) -> int:
+def normalize_draft_positions(db: Session, course_id: int, *, commit: bool = True) -> int:
     """Repair duplicate sibling positions in the current draft only."""
     get_course_or_404(db, course_id)
     version = get_draft_version(db, course_id)
@@ -123,5 +115,8 @@ def normalize_draft_positions(db: Session, course_id: int) -> int:
                 item.position = new_position
                 changed += 1
     if changed:
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
     return changed

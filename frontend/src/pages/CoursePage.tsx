@@ -10,7 +10,7 @@ import CodeEditor from '../components/CodeEditor';
 import Layout from '../components/Layout';
 import { FONT_CODE } from '../theme';
 import {
-  clearLocalDraft, clearLocalOgeAnswer, readLocalOgeAnswer, resolveInitialCode, writeLocalDraft, writeLocalOgeAnswer,
+  clearLocalDraft, readLocalDraft, clearLocalOgeAnswer, readLocalOgeAnswer, resolveInitialCode, writeLocalDraft, writeLocalOgeAnswer,
 } from '../utils/draftStorage';
 import { renderContentHtml } from '../utils/renderContent';
 
@@ -869,7 +869,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
   // каждую публикацию, хранить их локально смысла нет.
   const [answer, setAnswer] = useState(() => (preview ? '' : readLocalOgeAnswer(meId, item.id)));
   const [file, setFile] = useState<File | null>(null);
-  const [result, setResult] = useState<{ score: number; correct_answer?: string | null; explanation?: string | null } | null>(null);
+  const [result, setResult] = useState<{ score: number | null; correct_answer?: string | null; explanation?: string | null } | null>(null);
   const [lastAttempt, setLastAttempt] = useState<OgeAttempt | null>(null);
   const [attempts, setAttempts] = useState<OgeAttempt[]>([]);
   const [attemptsUsed, setAttemptsUsed] = useState(0);
@@ -897,6 +897,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
     if (!preview) writeLocalOgeAnswer(meId, item.id, value);
   };
 
+  const showResults = preview || item.oge_show_result_immediately !== false;
   const attemptsLimitReached = !preview && item.oge_max_attempts != null && attemptsUsed >= item.oge_max_attempts;
   const solvedAndLocked = !preview && lastAttempt?.score === 100 && item.oge_allow_retry_after_success === false;
   const submissionLocked = attemptsLimitReached || solvedAndLocked;
@@ -919,7 +920,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
         setAttemptsUsed((count) => count + 1);
         setFile(null);
         onSubmitted();
-        if (attempt.score === 100) {
+        if (showResults && attempt.score === 100) {
           clearLocalOgeAnswer(meId, item.id);
           // Автопереход к следующему заданию после верного ответа — только
           // если оно есть и не заблокировано (hasNext это уже учитывает).
@@ -973,7 +974,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
           </Typography>
         )}
         {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
-        {result && item.oge_show_result_immediately !== false && (
+        {result && showResults && (
           <Alert severity={result.score === 100 ? 'success' : 'error'} sx={{ mt: 2 }}>
             {result.score === 100
               ? (hasNext ? 'Ответ верный. Переходим к следующему заданию…' : 'Ответ верный')
@@ -984,8 +985,8 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
             {result.explanation && <Typography component="div" variant="body2" sx={{ mt: 0.5 }}>{result.explanation}</Typography>}
           </Alert>
         )}
-        {result && item.oge_show_result_immediately === false && (
-          <Alert severity="info" sx={{ mt: 2 }}>Ответ отправлен. Результат будет доступен после завершения проверки.</Alert>
+        {result && !showResults && (
+          <Alert severity="info" sx={{ mt: 2 }}>Ответ отправлен. Показ результата отключён.</Alert>
         )}
         {!preview && item.oge_max_attempts != null && (
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
@@ -994,17 +995,17 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
         )}
         {submissionLocked && !result && (
           <Alert severity="info" sx={{ mt: 2 }}>
-            {solvedAndLocked ? 'Задание уже решено. Повторная попытка недоступна.' : 'Доступные попытки закончились.'}
+            {!showResults ? 'Повторная попытка недоступна.' : solvedAndLocked ? 'Задание уже решено. Повторная попытка недоступна.' : 'Доступные попытки закончились.'}
           </Alert>
         )}
-        {!result && lastAttempt && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>Последняя попытка: {lastAttempt.score === 100 ? 'верно' : 'неверно'}</Typography>}
+        {showResults && !result && lastAttempt && <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>Последняя попытка: {lastAttempt.score === 100 ? 'верно' : 'неверно'}</Typography>}
         {!result && lastAttempt?.file_original_filename && (
           <Typography variant="body2" sx={{ mt: 0.5 }}>
             Прикреплённый файл:{' '}
             <a href={api.ogeAttemptFileUrl(lastAttempt.id)} target="_blank" rel="noreferrer">{lastAttempt.file_original_filename}</a>
           </Typography>
         )}
-        {!preview && attempts.length > 1 && (
+        {!preview && showResults && attempts.length > 1 && (
           <Box sx={{ mt: 1.5 }}>
             <Typography variant="body2" color="text.secondary">История попыток</Typography>
             <Stack spacing={0.25} sx={{ mt: 0.5 }}>
@@ -1028,7 +1029,7 @@ function OgeTaskView({ item, onSubmitted, courseId, preview, meId, navIndex, nav
             {submitting ? 'Проверяем…' : 'Проверить'}
           </Button>
         </Paper>
-        {!preview && (
+        {!preview && item.type === 'oge_task' && (
           <>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
               <Button component="label" size="small" variant="outlined" startIcon={<AttachFile fontSize="small" />} disabled={submitting || submissionLocked}>
@@ -1282,7 +1283,16 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   const [completingItem, setCompletingItem] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollInFlight = useRef(false);
+  const submitSeq = useRef(0);
+  const runSeq = useRef(0);
+  const draftSeq = useRef(0);
+  const saveQueue = useRef(Promise.resolve());
+  const resetRequests = () => {
+    submitSeq.current++;
+    runSeq.current++;
+    draftSeq.current++;
+    if (pollTimer.current) clearInterval(pollTimer.current);
+  };
   const treeRequestSeq = useRef(0);
 
   // IDE-002: id пользователя — только для ключа локальной резервной копии
@@ -1316,16 +1326,19 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
       draftSaveTimer.current = null;
     }
     setSaveStatus('saving');
-    api.saveDraft(problemRevisionId, codeToSave)
+    const seq = ++draftSeq.current;
+    saveQueue.current = saveQueue.current.then(() => api.saveDraft(problemRevisionId, codeToSave))
       .then(() => {
         // Пока шёл запрос, ученик мог уже уйти на другую задачу — не
         // показываем "сохранено" по чужому для текущего экрана результату.
         if (activeProblemRef.current !== problemRevisionId) return;
-        clearLocalDraft(meId, problemRevisionId); // сервер принял — локальная резервная копия больше не нужна
+        if (seq !== draftSeq.current || pendingCodeRef.current !== codeToSave) return;
+        const local = readLocalDraft(meId, problemRevisionId);
+        if (!local || local.code === codeToSave) clearLocalDraft(meId, problemRevisionId);
         setSaveStatus('saved');
       })
       .catch(() => {
-        if (activeProblemRef.current !== problemRevisionId) return;
+        if (seq !== draftSeq.current || activeProblemRef.current !== problemRevisionId) return;
         setSaveStatus('error');
       });
   }, [meId]);
@@ -1367,18 +1380,18 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
       setTree(t);
       const wantedId = Number(searchParams.get('item'));
       const flat = flatten(t);
-      const initial = flat.find((i) => i.id === wantedId) || flat.find((i) => i.type === 'task' && i.unlocked);
+      const initial = flat.find((i) => i.id === wantedId && i.unlocked) || flat.find((i) => i.type === 'task' && i.unlocked);
       if (initial) selectItem(initial);
     }).catch((e) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, preview]);
 
   useEffect(() => () => {
-    if (pollTimer.current) clearInterval(pollTimer.current);
-    pollInFlight.current = false;
+    resetRequests();
   }, []);
 
   const handleCodeChange = (value: string) => {
+    draftSeq.current++;
     setCode(value);
     pendingCodeRef.current = value;
     const problemRevisionId = activeProblemRef.current;
@@ -1395,7 +1408,8 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
     // Не ждём debounce — последние несколько секунд набора на ПРЕДЫДУЩЕЙ
     // задаче должны уйти на сервер до переключения, а не потеряться.
     flushOnLeave();
-
+    resetRequests();
+    setError('');
     setSelected(item);
     setRunResult(null);
     setSubmission(null);
@@ -1484,54 +1498,52 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
 
   const run = async () => {
     if (!selected?.problem_revision_id) return;
+    const seq = ++runSeq.current;
     setError('');
     try {
-      setRunResult(await api.run(selected.problem_revision_id, code, stdin));
+      const result = await api.run(selected.problem_revision_id, code, stdin);
+      if (seq === runSeq.current) setRunResult(result);
     } catch (e: any) {
-      setError(e.message);
+      if (seq === runSeq.current) setError(e.message);
     }
   };
 
   const submit = async () => {
     if (!selected?.problem_revision_id) return;
+    const problemId = selected.problem_revision_id;
+    const seq = ++submitSeq.current;
     setError('');
     setSubmission(null);
     if (pollTimer.current) clearInterval(pollTimer.current);
     try {
-      const created = await api.submit(selected.problem_revision_id, code);
+      const created = await api.submit(problemId, code);
+      if (seq !== submitSeq.current) return;
       setSubmission(created);
-      pollTimer.current = setInterval(async () => {
-        // Запросы polling могут выполняться дольше интервала. Не допускаем
-        // перекрывающиеся GET, иначе несколько медленных вкладок быстро
-        // занимают весь backend DB pool.
-        if (pollInFlight.current) return;
-        pollInFlight.current = true;
+      let polling = false;
+      const timer = setInterval(async () => {
+        if (polling || seq !== submitSeq.current) return;
+        polling = true;
         try {
           const updated = await api.getSubmission(created.id);
+          if (seq !== submitSeq.current) return;
           setSubmission(updated);
           if (TERMINAL_STATUSES.has(updated.status)) {
-            if (pollTimer.current) clearInterval(pollTimer.current);
-            if (selected.problem_revision_id) {
-              const prid = selected.problem_revision_id;
-              api.mySubmissions(prid).then((h) => {
-                if (activeProblemRef.current !== prid) return;
-                setHistory(h);
-              }).catch(() => {});
-            }
-            // Индикатор в дереве курса (зелёный кружок у задачи, и у
-            // родительских разделов, если это была последняя обязательная
-            // задача) — обновляем сразу, без перезагрузки страницы.
+            clearInterval(timer);
+            api.mySubmissions(problemId).then((h) => {
+              if (seq === submitSeq.current) setHistory(h);
+            }).catch(() => {});
             refreshTreeAndSelected();
           }
         } catch (e: any) {
-          setError(e.message);
-          if (pollTimer.current) clearInterval(pollTimer.current);
+          clearInterval(timer);
+          if (seq === submitSeq.current) setError(e.message);
         } finally {
-          pollInFlight.current = false;
+          polling = false;
         }
       }, POLL_INTERVAL_MS);
+      pollTimer.current = timer;
     } catch (e: any) {
-      setError(e.message);
+      if (seq === submitSeq.current) setError(e.message);
     }
   };
 
@@ -1579,7 +1591,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   })();
 
   const moveLecture = async (target: LearningItemTree, completeCurrent: boolean) => {
-    if (!selected || lectureNavigationBusy) return;
+    if (!selected || lectureNavigationBusy || !target.unlocked) return;
     setLectureNavigationBusy(true);
     setError('');
     try {

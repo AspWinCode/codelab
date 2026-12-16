@@ -160,6 +160,7 @@ def test_lms_progress_includes_checklist_steps_without_code_submissions(client, 
         "type": "snap_task", "title": "Мини-игра", "position": 0,
         "steps": [{"title": "Сцена", "content": "..."}, {"title": "Скрипт", "content": "..."}],
     })
+    assert client.post(f"/api/courses/{course['id']}/publish").status_code == 200
     course_row = db_session.query(Course).filter(Course.id == course["id"]).one()
     item = db_session.query(LearningItem).filter(LearningItem.course_version_id == course_row.active_version_id).one()
     db_session.add(Enrollment(

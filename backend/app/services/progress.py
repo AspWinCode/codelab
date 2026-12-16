@@ -1,6 +1,7 @@
 from app.models import (
     Course,
     Enrollment,
+    EnrollmentStatus,
     ItemCompletion,
     LearningItem,
     LearningItemType,
@@ -36,22 +37,23 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
 
     points_total = int(sum((s.score or 0) for s in accepted_by_problem.values()))
 
-    # Прогресс считается по версии курса, зафиксированной в назначении
-    # (MGR-003) — правки черновика после публикации на неё не влияют (STU-003).
     courses = []
     checklist_total = 0
     checklist_done = 0
     for enrollment in enrollments:
-        version_id = enrollment.course_version_id
-        if not version_id:
-            continue
-        course = db.query(Course).filter(Course.id == enrollment.course_id).first()
+        course = db.get(Course, enrollment.course_id)
         if not course:
+            continue
+        version_id = enrollment.course_version_id
+        if enrollment.status == EnrollmentStatus.ACTIVE:
+            version_id = course.active_version_id or version_id
+        if not version_id:
             continue
         task_items = (
             db.query(LearningItem)
             .filter(
                 LearningItem.course_version_id == version_id,
+                LearningItem.is_archived.is_(False),
                 LearningItem.type.in_((LearningItemType.TASK, LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)),
             )
             .all()
@@ -60,6 +62,7 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
             db.query(LearningItem)
             .filter(
                 LearningItem.course_version_id == version_id,
+                LearningItem.is_archived.is_(False),
                 LearningItem.type.in_((LearningItemType.SNAP_TASK, LearningItemType.GDEVELOP_TASK, LearningItemType.TURTLE_TASK)),
             )
             .all()
@@ -80,7 +83,7 @@ def compute_progress_for_lms(db: Session, user: User) -> dict:
         item_details = []
         course_items = (
             db.query(LearningItem)
-            .filter(LearningItem.course_version_id == version_id)
+            .filter(LearningItem.course_version_id == version_id, LearningItem.is_archived.is_(False))
             .order_by(LearningItem.position.asc(), LearningItem.id.asc())
             .all()
         )
