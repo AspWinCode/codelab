@@ -12,6 +12,7 @@ import { FONT_CODE } from '../theme';
 import {
   clearLocalDraft, readLocalDraft, clearLocalOgeAnswer, readLocalOgeAnswer, resolveInitialCode, writeLocalDraft, writeLocalOgeAnswer,
 } from '../utils/draftStorage';
+import { quizOptionIndices, quizReferencesOptionPosition } from '../utils/quizOptionOrder';
 import { renderContentHtml } from '../utils/renderContent';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 1200;
@@ -360,6 +361,16 @@ const SNAP_URL = 'https://snap.tirskix.space';
 const GDEVELOP_URL = 'https://gdevelop.tirskix.space';
 const TURTLE_URL = 'https://turtle.tirskix.space';
 
+function turtleIframeUrl(item: LearningItemTree, { project = false, preview = false } = {}): string {
+  // task остаётся текущим ID: его проверяет родитель при приёме проекта.
+  const params = new URLSearchParams({ task: String(item.id), blank: '1' });
+  if (project) params.set('project', '1');
+  if (!preview && item.turtle_draft_aliases?.length) {
+    params.set('draft_aliases', item.turtle_draft_aliases.join(','));
+  }
+  return `${TURTLE_URL}?${params}`;
+}
+
 /** Слева — пошаговая инструкция (стрелки листают steps), справа — статичный
  * iframe редактора (Snap!/GDevelop/Черепашка). iframe рендерится безусловно
  * на каждый рендер компонента, поэтому не перемонтируется при листании шагов
@@ -588,6 +599,7 @@ function StepIframeTaskView({ item, iframeUrl, iframeTitle, expandLabel, courseI
  * от постороннего фрейма или от другого задания "Черепашка" на той же
  * странице. */
 function TurtleProjectView({ item }: { item: LearningItemTree }) {
+  const editorRef = useRef<HTMLIFrameElement | null>(null);
   const [submission, setSubmission] = useState<ProjectSubmission | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -613,9 +625,12 @@ function TurtleProjectView({ item }: { item: LearningItemTree }) {
   useEffect(() => {
     const turtleOrigin = new URL(TURTLE_URL).origin;
     const onMessage = async (event: MessageEvent) => {
-      if (event.origin !== turtleOrigin) return;
-      const data = event.data as { type?: string; taskId?: number; code?: string } | null;
-      if (!data || data.type !== 'codelab-turtle-submit' || data.taskId !== item.id) return;
+      if (event.origin !== turtleOrigin || !editorRef.current || event.source !== editorRef.current.contentWindow) return;
+      const data = event.data as { type?: string; taskId?: number | string; code?: string } | null;
+      // URLSearchParams в редакторе отдаёт ID строкой. Старые ID из
+      // draft_aliases остаются только ключами локальной истории.
+      if (!data || data.type !== 'codelab-turtle-submit'
+        || (data.taskId !== item.id && data.taskId !== String(item.id))) return;
       const source = event.source as Window | null;
       const reply = (ok: boolean, message: string) => {
         source?.postMessage({ type: 'codelab-turtle-submit-result', taskId: item.id, ok, message }, turtleOrigin);
@@ -693,7 +708,8 @@ function TurtleProjectView({ item }: { item: LearningItemTree }) {
       </Box>
       <Box sx={{ flex: 1, position: 'relative' }}>
         <iframe
-          src={`${TURTLE_URL}?task=${item.id}&blank=1&project=1`}
+          ref={editorRef}
+          src={turtleIframeUrl(item, { project: true })}
           title="Черепашка"
           style={{ width: '100%', height: '100%', border: 'none', display: 'block' }}
         />
@@ -749,6 +765,10 @@ function HtmlLectureFrame({ content }: { content: string }) {
   );
 }
 
+// Подтверждённый курс «Новичок (Turtle)». Не переставляем варианты у
+// остальных курсов: там текст вопроса может ссылаться на позицию ответа.
+const SHUFFLED_QUIZ_COURSE_IDS = new Set([28]);
+
 /** Прохождение теста (type=quiz) — один тип вопроса, несколько правильных
  * ответов (checkbox). key={item.id} на месте использования сбрасывает
  * локальный стейт при переключении на другой тест (та же проблема, что
@@ -758,6 +778,8 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
   item: LearningItemTree; onSubmitted: () => void; courseId: number; preview?: boolean;
 }) {
   const questions = item.quiz_questions || [];
+  const shuffle = !preview && SHUFFLED_QUIZ_COURSE_IDS.has(courseId);
+  const [attemptIndex, setAttemptIndex] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>[]>(() => questions.map(() => new Set()));
   const [textAnswers, setTextAnswers] = useState<string[]>(() => questions.map(() => ''));
   const [result, setResult] = useState<{ score: number; correct_answer?: string | null; explanation?: string | null } | null>(null);
@@ -769,11 +791,26 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
     // Этап 5 (ТЗ) — в предпросмотре попытки не сохраняются, поэтому истории
     // попыток для черновика и быть не может (см. api.previewCheckQuiz).
     if (preview) return;
+    let active = true;
     api.myQuizAttempts(item.id)
-      .then((attempts) => setLastAttempt(attempts[0] || null))
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      .then((attempts) => {
+        if (!active) return;
+        setLastAttempt(attempts[0] || null);
+        setAttemptIndex(attempts.length);
+      })
+      // История не должна блокировать тест. В этом случае используем
+      // начальную перестановку и всё равно отправляем исходные индексы.
+      .catch(() => { if (active) setAttemptIndex(0); });
+    return () => { active = false; };
   }, [item.id, preview]);
+
+  const startNextAttempt = () => {
+    setSelected(questions.map(() => new Set()));
+    setTextAnswers(questions.map(() => ''));
+    setResult(null);
+    setError('');
+    setAttemptIndex((index) => (index ?? 0) + 1);
+  };
 
   const toggleOption = (qi: number, oi: number) => {
     setSelected((prev) => {
@@ -808,6 +845,7 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
   return (
     <Container maxWidth="md" sx={{ py: 4 }}>
       <Typography variant="h2" sx={{ mb: 1 }}>{item.title}</Typography>
+      {shuffle && attemptIndex === null && <LinearProgress aria-label="Загружаем тест" />}
       {lastAttempt && !result && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Лучший результат: {lastAttempt.score}%
@@ -821,35 +859,52 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
       )}
 
       <Stack spacing={2.5}>
-        {questions.map((q, qi) => (
-          <Paper key={qi} variant="outlined" sx={{ p: 2 }}>
-            <Typography sx={{ mb: 1 }}>{qi + 1}. {q.text}</Typography>
-            {q.kind === 'short_text' ? (
-              <TextField
-                fullWidth
-                size="small"
-                label="Ваш ответ"
-                value={textAnswers[qi] || ''}
-                onChange={(e) => setTextAnswers((prev) => prev.map((value, i) => i === qi ? e.target.value : value))}
-              />
-            ) : (
-              <FormGroup>
-                {q.options.map((opt, oi) => (
-                  <FormControlLabel
-                    key={oi}
-                    control={<Checkbox checked={selected[qi]?.has(oi) ?? false} onChange={() => toggleOption(qi, oi)} />}
-                    label={opt.text}
-                  />
-                ))}
-              </FormGroup>
-            )}
-          </Paper>
-        ))}
+        {(!shuffle || attemptIndex !== null) && questions.map((q, qi) => {
+          const order = quizOptionIndices(q.options.length, shuffle && q.kind !== 'short_text'
+            && !quizReferencesOptionPosition(q.text, q.options.map((option) => option.text))
+            ? { itemId: item.id, questionIndex: qi, attemptIndex: attemptIndex ?? 0 }
+            : null);
+          return (
+            <Paper key={qi} variant="outlined" sx={{ p: 2 }}>
+              <Typography sx={{ mb: 1 }}>{qi + 1}. {q.text}</Typography>
+              {q.kind === 'short_text' ? (
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="Ваш ответ"
+                  disabled={shuffle && (submitting || result !== null)}
+                  value={textAnswers[qi] || ''}
+                  onChange={(e) => setTextAnswers((prev) => prev.map((value, i) => i === qi ? e.target.value : value))}
+                />
+              ) : (
+                <FormGroup>
+                  {order.map((oi) => (
+                    <FormControlLabel
+                      key={oi}
+                      control={<Checkbox
+                        checked={selected[qi]?.has(oi) ?? false}
+                        disabled={shuffle && (submitting || result !== null)}
+                        onChange={() => toggleOption(qi, oi)}
+                      />}
+                      label={q.options[oi].text}
+                    />
+                  ))}
+                </FormGroup>
+              )}
+            </Paper>
+          );
+        })}
       </Stack>
 
-      <Button variant="contained" sx={{ mt: 3 }} disabled={submitting || questions.length === 0} onClick={submit}>
-        Отправить
-      </Button>
+      {shuffle && result ? (
+        <Button variant="contained" sx={{ mt: 3 }} disabled={submitting} onClick={startNextAttempt}>
+          Пройти ещё раз
+        </Button>
+      ) : (
+        <Button variant="contained" sx={{ mt: 3 }} disabled={submitting || questions.length === 0 || (shuffle && attemptIndex === null)} onClick={submit}>
+          Отправить
+        </Button>
+      )}
     </Container>
   );
 }
@@ -1651,10 +1706,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
           ) : selected && selected.type === 'turtle_task' ? (
             <StepIframeTaskView
               item={selected}
-              // ?task=<id> — черепашка хранит код/рисунок ученика в своём
-              // localStorage по этому ключу, чтобы разные задания "Черепашка"
-              // в разных уроках не делили один и тот же сохранённый прогресс.
-              iframeUrl={`${TURTLE_URL}?task=${selected.id}&blank=1`}
+              iframeUrl={turtleIframeUrl(selected, { preview })}
               iframeTitle="Черепашка"
               expandLabel="Черепашка на весь экран"
               courseId={Number(courseId)}

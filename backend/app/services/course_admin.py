@@ -196,6 +196,7 @@ def build_tree(
     unlocked_ids: set[int] | None = None,
     completed_ids: set[int] | None = None,
     lean: bool = False,
+    turtle_aliases: dict[int, list[int]] | None = None,
 ) -> list[LearningItemTree]:
     """lean=True убирает тяжёлые поля (content/steps/quiz_questions/oge_answer)
     из каждого узла — для одного курса ОГЭ с инлайновыми base64-картинками в
@@ -216,6 +217,7 @@ def build_tree(
             children=[],
             unlocked=True if unlocked_ids is None else i.id in unlocked_ids,
             completed=False if completed_ids is None else i.id in completed_ids,
+            turtle_draft_aliases=(turtle_aliases or {}).get(i.id, []),
         )
     roots: list[LearningItemTree] = []
     for item in items:
@@ -290,7 +292,51 @@ def _legacy_prerequisites(db: Session, items: list[LearningItem]) -> dict[int, i
     return {old: next(iter(matches)) for old, matches in candidates.items() if len(matches) == 1}
 
 
-def build_student_tree(db: Session, user_id: int, items: list[LearningItem]) -> list[LearningItemTree]:
+MAX_TURTLE_DRAFT_ALIASES = 16
+
+
+def _is_turtle_editor(item: LearningItem) -> bool:
+    return item.type == LearningItemType.TURTLE_TASK or (
+        item.type == LearningItemType.PROJECT and item.embed_editor == "turtle"
+    )
+
+
+def _turtle_draft_aliases(
+    db: Session, course_id: int, items: list[LearningItem],
+) -> dict[int, list[int]]:
+    targets = [i for i in items if i.source_item_id and _is_turtle_editor(i)]
+    if not targets:
+        return {}
+
+    # Одна выборка лёгких метаданных. Следуем только цепочке клонирования;
+    # совпадение названий или позиции не означает одну и ту же работу.
+    lineage = {
+        row.id: row
+        for row in db.query(LearningItem.id, LearningItem.source_item_id, LearningItem.type, CourseVersion.version_number)
+        .join(CourseVersion, CourseVersion.id == LearningItem.course_version_id)
+        .filter(CourseVersion.course_id == course_id, CourseVersion.published_at.is_not(None))
+        .filter((LearningItem.type == LearningItemType.TURTLE_TASK)
+                | ((LearningItem.type == LearningItemType.PROJECT) & (LearningItem.embed_editor == "turtle")))
+        .all()
+    }
+    result: dict[int, list[int]] = {}
+    for item in targets:
+        aliases: list[int] = []
+        current = lineage.get(item.id)
+        while current is not None and len(aliases) < MAX_TURTLE_DRAFT_ALIASES:
+            older = lineage.get(current.source_item_id)
+            if older is None or older.type != current.type or older.version_number >= current.version_number:
+                break
+            aliases.append(older.id)
+            current = older
+        if aliases:
+            result[item.id] = aliases
+    return result
+
+
+def build_student_tree(
+    db: Session, user_id: int, items: list[LearningItem], *, turtle_alias_course_id: int | None = None,
+) -> list[LearningItemTree]:
     items_by_id = {i.id: i for i in items}
     completed_ids = passed_item_ids(db, user_id, items)
     completed_ids.update(
@@ -312,7 +358,10 @@ def build_student_tree(db: Session, user_id: int, items: list[LearningItem]) -> 
     visible_items = [i for i in items if not i.is_archived]
     hidden_results = {i.id for i in visible_items if i.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)
                       and not i.oge_show_result_immediately}
-    tree = build_tree(visible_items, unlocked_ids, completed_ids - hidden_results)
+    aliases = {} if turtle_alias_course_id is None else _turtle_draft_aliases(
+        db, turtle_alias_course_id, [item for item in visible_items if item.id in unlocked_ids],
+    )
+    tree = build_tree(visible_items, unlocked_ids, completed_ids - hidden_results, turtle_aliases=aliases)
     _propagate_structural_completion(tree)
     _strip_quiz_answers(tree)
     return tree

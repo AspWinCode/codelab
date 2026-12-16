@@ -257,7 +257,7 @@ def get_tree(course_id: int, db: Session = Depends(get_db), user: User = Depends
 
     if user.role != "student":
         return course_admin.build_tree(items)
-    return course_admin.build_student_tree(db, user.id, items)
+    return course_admin.build_student_tree(db, user.id, items, turtle_alias_course_id=course.id)
 
 
 @router.get("/{course_id}/preview-tree", response_model=list[LearningItemTree])
