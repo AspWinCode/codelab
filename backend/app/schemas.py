@@ -342,6 +342,8 @@ class LearningItemTree(LearningItemOut):
     # черновик всегда возвращается с unlocked=True/completed=False.
     unlocked: bool = True
     completed: bool = False
+    # Для локального кода/блоков Turtle, не для посылок и оценивания.
+    turtle_draft_aliases: List[int] = []
 
 
 class NextItemOut(BaseModel):

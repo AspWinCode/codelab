@@ -178,6 +178,7 @@ export interface LearningItemTree extends LearningItem {
   children: LearningItemTree[];
   unlocked: boolean;
   completed: boolean;
+  turtle_draft_aliases?: number[];
 }
 
 export interface UploadResult {
