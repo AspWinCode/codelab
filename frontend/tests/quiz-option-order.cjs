@@ -1,7 +1,10 @@
-// Run after npm run build: NODE_PATH=<directory with playwright-core> CHROME=<Chromium binary> node tests/quiz-option-order.cjs
+// Run after npm run build: NODE_PATH=<directory with playwright-core> CHROME=<Chromium binary> node tests/quiz-option-order.cjs [27|28]
+// Run separately for Snap! (27) and Turtle (28); default is Turtle.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
+const courseId = Number(process.argv[2] ?? 28);
+assert([27, 28].includes(courseId));
 
 const choices = (number, correct) => ({
   text: 'Вопрос ' + number,
@@ -16,7 +19,7 @@ const questionKeys = [choices(1, [0]), choices(2, [0]), choices(3, [0, 3]), {
 const studentQuestions = questionKeys.map(q => ({
   ...q, options: q.options.map(opt => ({ ...opt, correct: false })), accepted_answers: [],
 }));
-const quiz = { id: 501, type: 'quiz', title: 'Пробный тест Turtle', unlocked: true, children: [],
+const quiz = { id: 501, type: 'quiz', title: 'Пробный тест', unlocked: true, children: [],
   quiz_questions: studentQuestions };
 const noop = { id: 502, type: 'theory', title: 'Пробная теория', unlocked: true, children: [], content: 'Содержимое контрольной карточки' };
 const fixedQuiz = {
@@ -81,9 +84,10 @@ const origin = 'http://localhost:5174';
     const answer = page.getByLabel('Ваш ответ', { exact: true });
     const submit = page.getByRole('button', { name: 'Отправить', exact: true });
     const authoredOrder = studentQuestions.flatMap(q => q.options.map(option => option.text));
-    const turtleUrl = origin + '/courses/28?item=501';
+    const courseUrl = origin + '/courses/' + courseId;
+    const quizUrl = courseUrl + '?item=501';
 
-    await page.goto(turtleUrl);
+    await page.goto(quizUrl);
     await text('Лучший результат: 25%').waitFor();
     const first = await positions();
     assert.notDeepEqual(first, authoredOrder, 'порядок вариантов реально изменён');
@@ -139,12 +143,12 @@ const origin = 'http://localhost:5174';
     assert.equal(attempts.length, 3);
     await text('Пробная теория').click();
     await text('Содержимое контрольной карточки').waitFor();
-    await text('Пробный тест Turtle').click();
+    await text('Пробный тест').click();
     await check(1, 1).waitFor();
     assert.notDeepEqual(await positions(), second, 'после возврата видна новая попытка без старой отметки');
     assert.equal(await check(1, 1).isChecked(), false);
 
-    await page.goto(origin + '/courses/28?item=503');
+    await page.goto(courseUrl + '?item=503');
     await page.getByRole('checkbox', { name: 'A и B', exact: true }).waitFor();
     assert.deepEqual(await page.locator('label:has(input[type=checkbox])').allTextContents(),
       ['Синий', 'Красный', 'A и B', 'Другой'], 'позиционная ссылка сохраняет исходный порядок');
@@ -152,7 +156,7 @@ const origin = 'http://localhost:5174';
     await page.goto(origin + '/courses/29?item=501');
     await check(1, 1).waitFor();
     assert.deepEqual(await positions(), authoredOrder, 'другие курсы сохраняют авторский порядок');
-    await page.goto(origin + '/courses/28/preview?item=501');
+    await page.goto(courseUrl + '/preview?item=501');
     await check(1, 1).waitFor();
     assert.deepEqual(await positions(), authoredOrder, 'предпросмотр оставляет авторский порядок');
     await check(1, 1).check();
@@ -165,7 +169,7 @@ const origin = 'http://localhost:5174';
     assert.deepEqual(posts.at(-1), ['preview', expected]);
     assert.equal(attempts.length, 3, 'предпросмотр не создаёт попытку');
     assert.deepEqual(errors, []);
-    console.log('PASS Turtle quiz: stable order, retry, index mapping, score/progress, text/multiple choice, preview/other course');
+    console.log('PASS quiz course ' + courseId + ': stable order, retry, index mapping, score/progress, text/multiple choice, preview/other course');
   } finally {
     await browser.close();
   }
