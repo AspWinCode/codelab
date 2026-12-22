@@ -27,7 +27,9 @@ def test_interactive_source_roundtrip(client, db_session, monkeypatch):
     assert created.json()["content"] == content
     detail=client.get(f"/api/lms-admin/items/{iid}?{qs}",headers=headers)
     assert detail.status_code == 200 and detail.json()["content"] == content
-    revised=content.replace('"title": "Устройство компьютера"','"title": "Устройство компьютера — версия"').replace('"title": "Проверка"','"title": "Проверка — версия"')
+    payload=json.loads(content[len(marker):])
+    payload['title'] += ' - test revision'
+    revised=marker + '\n' + json.dumps(payload,ensure_ascii=False)
     assert revised != content
     saved=client.put(f"/api/lms-admin/items/{iid}?{qs}&publish=false",json={"content":revised},headers=headers)
     assert saved.status_code==200 and saved.json()["content"]==revised
