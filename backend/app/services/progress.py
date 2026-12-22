@@ -58,12 +58,15 @@ def _quiz_attempt_detail(item, attempt):
 def _nearest_topic(item, by_id):
     parent = by_id.get(item.parent_id)
     seen = set()
+    fallback = None
     while parent is not None and parent.id not in seen:
-        if parent.type in (LearningItemType.TOPIC, LearningItemType.SUBTOPIC):
+        if parent.type == LearningItemType.TOPIC:
             return parent
+        if parent.type == LearningItemType.SUBTOPIC and fallback is None:
+            fallback = parent
         seen.add(parent.id)
         parent = by_id.get(parent.parent_id)
-    return None
+    return fallback
 
 
 def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -> dict | None:
