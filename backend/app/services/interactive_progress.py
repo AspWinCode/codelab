@@ -364,7 +364,15 @@ def _current_row(db, user_id, item, revision):
 def _inherited_row(db, user_id, item, revision):
     """Read exact unchanged clone history without writing into a new version."""
     course_version = db.get(CourseVersion, item.course_version_id)
-    if not course_version:
+    if not course_version or not item.source_item_id:
+        return None
+    # New learners have no inherited record. Avoid fetching potentially 6 MB of
+    # authored content for every historical ancestor on each empty report/GET.
+    candidates = db.query(InteractiveProgress.id).join(CourseVersion, CourseVersion.id == InteractiveProgress.course_version_id).filter(
+        CourseVersion.course_id == course_version.course_id, InteractiveProgress.user_id == user_id,
+        InteractiveProgress.revision == revision,
+    ).first()
+    if candidates is None:
         return None
     seen = {item.id}
     ancestor_id = item.source_item_id
