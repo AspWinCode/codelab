@@ -22,17 +22,21 @@ def _check_signature(external_ref: str, signature: str) -> None:
 def lms_progress(
     external_ref: str,
     detail: bool = False,
+    summary_v2: bool = False,
     db: Session = Depends(get_db),
     x_lp_signature: str = Header(default=""),
 ):
-    # Detail carries student answers/explanations. Bind opt-in to a distinct
-    # HMAC so an older LMS summary signature cannot be replayed for details.
-    _check_signature(external_ref + ':training-detail' if detail else external_ref, x_lp_signature)
+    # Three explicitly signed scopes let Codelab ship before LMS ACL safely.
+    # The legacy caller retains the old visibility/shape until LMS is upgraded.
+    if detail and summary_v2:
+        raise HTTPException(422, 'Choose one progress scope')
+    scope = ':training-detail' if detail else ':training-summary' if summary_v2 else ''
+    _check_signature(external_ref + scope, x_lp_signature)
     user = db.query(User).filter(User.external_ref == external_ref).first()
     if not user:
         raise HTTPException(status_code=404, detail="Ученик ещё не заходил в Codelab")
 
-    data = compute_progress_for_lms(db, user, detail=detail)
+    data = compute_progress_for_lms(db, user, detail=detail, legacy=not (detail or summary_v2))
     if data is None:
         raise HTTPException(status_code=404, detail="Ученик ещё не отправлял решений")
     return data
@@ -93,12 +97,16 @@ def unenroll(
     course_id: int,
     external_ref: str,
     detail: bool = False,
+    summary_v2: bool = False,
     db: Session = Depends(get_db),
     x_lp_signature: str = Header(default=""),
 ):
-    # Detail carries student answers/explanations. Bind opt-in to a distinct
-    # HMAC so an older LMS summary signature cannot be replayed for details.
-    _check_signature(external_ref + ':training-detail' if detail else external_ref, x_lp_signature)
+    # Three explicitly signed scopes let Codelab ship before LMS ACL safely.
+    # The legacy caller retains the old visibility/shape until LMS is upgraded.
+    if detail and summary_v2:
+        raise HTTPException(422, 'Choose one progress scope')
+    scope = ':training-detail' if detail else ':training-summary' if summary_v2 else ''
+    _check_signature(external_ref + scope, x_lp_signature)
 
     user = db.query(User).filter(User.external_ref == external_ref).first()
     if not user:

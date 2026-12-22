@@ -69,7 +69,7 @@ def _nearest_topic(item, by_id):
     return fallback
 
 
-def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -> dict | None:
+def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False, legacy: bool = False) -> dict | None:
     """Return existing legacy fields plus separate material/assessment progress.
 
     Personal answer histories and non-official practice details are opt-in for
@@ -89,6 +89,7 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
     coded_attempts = _rows_by(submissions, 'problem_revision_id')
     points_total = int(sum((s.score or 0) for s in accepted_by_problem.values()))
     courses, checklist_total, checklist_done = [], 0, 0
+    problem_courses = defaultdict(set)
 
     for enrollment in enrollments:
         course = db.get(Course, enrollment.course_id)
@@ -104,6 +105,8 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
         ).order_by(LearningItem.position.asc(), LearningItem.id.asc()).all()
         by_id = {i.id: i for i in course_items}
         leaves = [i for i in course_items if i.type not in STRUCTURAL]
+        if legacy and not any(i.type in CODE_TASKS | CHECKLISTS for i in leaves):
+            continue  # preserve pre-v2 LMS visibility during rolling deployment
         ids = [i.id for i in leaves]
         completion_rows = db.query(ItemCompletion).filter(
             ItemCompletion.user_id == user.id, ItemCompletion.item_id.in_(ids)
@@ -138,7 +141,8 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
                 checks = [bool(saved[i]) if i < len(saved) else False for i in range(len(item.steps))]
             if item.type in CHECKLISTS:
                 course_checklist_total += len(checks)
-                course_checklist_done += sum(checks)
+                course_checklist_done += (sum(bool(v) for v in (completion.step_checks or []))
+                                          if legacy and completion else sum(checks))
             # Completion of a theory item is acknowledgement by the learner;
             # it deliberately is not evidence that every interactive task was solved.
             if item.type in GRADED:
@@ -193,6 +197,13 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
             # Keep summary responses small for older clients. Detailed trainer
             # view receives even not-started items, so a missing row isn't
             # mistaken for an unanswered task or a finished lesson.
+            if legacy:
+                if attempts or item.steps:
+                    item_details.append({'item_id': item.id, 'title': item.title, 'type': item.type.value,
+                        'completed': item.id in graded_passed, 'attempts': attempts,
+                        'step_checks': [bool(v) for v in (completion.step_checks or [])] if item.steps and completion else [],
+                        'step_total': len(item.steps or []), 'last_verdict': last_verdict, 'last_score': last_score})
+                continue
             if detail or attempts or item.steps or completed or item.type in (LearningItemType.QUIZ, LearningItemType.THEORY):
                 item_data = {'item_id': item.id, 'title': item.title, 'type': item.type.value,
                     'required': bool(item.is_required), 'completed': completed,
@@ -214,13 +225,21 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
         problem_ids = {i.problem_revision_id for i in task_items if i.type == LearningItemType.TASK and i.problem_revision_id}
         exam_item_ids = {i.id for i in task_items if i.type in (LearningItemType.OGE_TASK, LearningItemType.EGE_TASK)}
         solved_problem_ids = problem_ids & accepted_by_problem.keys()
-        courses.append({
+        for pid in problem_ids:
+            problem_courses[pid].add(course.id)
+        legacy_course = {
             'course_id': course.id, 'course_title': course.title,
-            'course_version_id': version_id,
             'tasks_total': len(problem_ids) + len(exam_item_ids),
             'tasks_solved': len(solved_problem_ids) + len(exam_item_ids & graded_passed),
             'points': int(sum(accepted_by_problem[pid].score or 0 for pid in solved_problem_ids)),
             'checklist_steps_total': course_checklist_total, 'checklist_steps_done': course_checklist_done,
+            'items': item_details,
+        }
+        if legacy:
+            courses.append(legacy_course)
+            continue
+        courses.append({**legacy_course,
+            'course_version_id': version_id,
             'required_items_total': len(required_ids), 'required_items_completed': len(required_ids & completed_ids),
             'graded_items_total': len(graded_ids), 'graded_items_completed': len(graded_ids & completed_ids),
             'theory_total': len(theory_ids), 'theory_completed': len(theory_ids & completed_ids),
@@ -229,8 +248,13 @@ def compute_progress_for_lms(db: Session, user: User, *, detail: bool = False) -
             'items': item_details,
         })
 
-    recent = [{'id': s.id, 'task_title': s.problem_revision.title if s.problem_revision else f'Task {s.problem_revision_id}',
+    recent = [{'id': s.id, 'task_title': s.problem_revision.title if s.problem_revision else f'Задача {s.problem_revision_id}',
                'verdict': s.verdict.value if s.verdict else None, 'status': s.status.value,
                'created_at': s.created_at.isoformat()} for s in submissions[:10]]
+    if not legacy:
+        for row, submission in zip(recent, submissions):
+            linked = problem_courses.get(submission.problem_revision_id, set())
+            if len(linked) == 1:
+                row['course_id'] = next(iter(linked))
     return {'points_total': points_total, 'rank_name': None, 'courses': courses, 'recent_submissions': recent,
             'checklist_steps_total': checklist_total, 'checklist_steps_done': checklist_done}

@@ -77,7 +77,13 @@ def test_signed_detail_scope_and_student_history_isolation(client,db_session,mon
     route=f'/api/internal/lms-progress/{s.external_ref}'
     summary=client.get(route,headers={'X-LP-Signature':_sig(s.external_ref)})
     assert summary.status_code==200, summary.text
-    summary_items=summary.json()['courses'][0]['items']; assert all('quiz_attempts' not in i and 'interactive_practice' not in i for i in summary_items)
+    assert summary.json()['courses']==[]  # legacy visibility unchanged before LMS rollout
+    assert client.get(route+'?summary_v2=true',headers={'X-LP-Signature':_sig(s.external_ref)}).status_code==401
+    v2=client.get(route+'?summary_v2=true',headers={'X-LP-Signature':_sig(s.external_ref+':training-summary')})
+    assert v2.status_code==200
+    summary_items=v2.json()['courses'][0]['items']; assert all('quiz_attempts' not in i and 'interactive_practice' not in i for i in summary_items)
+    assert client.get(route+'?detail=true',headers={'X-LP-Signature':_sig(s.external_ref+':training-summary')}).status_code==401
+    assert client.get(route+'?summary_v2=true&detail=true',headers={'X-LP-Signature':_sig(s.external_ref+':training-detail')}).status_code==422
     refused=client.get(route+'?detail=true',headers={'X-LP-Signature':_sig(s.external_ref)})
     assert refused.status_code==401
     detail=client.get(route+'?detail=true',headers={'X-LP-Signature':_sig(s.external_ref+':training-detail')})
@@ -123,7 +129,7 @@ def test_learner_interactive_report_is_separate_from_official_grades(client, db_
     assert practice['stages_completed']==4 and practice['questions'][0]['is_correct'] is True
     assert practice['questions'][0]['last_error_answer']=='Bad' and practice['questions'][0]['hints_used']==1
     assert practice['explanation']=='Corrected explanation'
-    summary=client.get(endpoint,headers={'X-LP-Signature':_sig(pupil.external_ref)}).json()
+    summary=client.get(endpoint+'?summary_v2=true',headers={'X-LP-Signature':_sig(pupil.external_ref+':training-summary')}).json()
     assert 'interactive_practice' not in summary['courses'][0]['items'][0]
     assert db_session.query(InteractiveProgress).count()==1
     assert db_session.query(QuizAttempt).count()==db_session.query(ItemCompletion).count()==db_session.query(Progress).count()==0
