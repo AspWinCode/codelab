@@ -97,3 +97,33 @@ def test_latest_best_and_history_bound_are_independent(db_session):
     q=next(i for i in report['items'] if i['item_id']==quiz.id)
     assert (q['attempts'],q['last_score'],q['best_score'])==(22,0,100)
     assert q['completed'] and len(q['quiz_attempts'])==20 and q['quiz_attempts_truncated']
+
+
+def test_learner_interactive_report_is_separate_from_official_grades(client, db_session, monkeypatch):
+    from tests.test_interactive_progress import add_course, enroll, route, write, studio
+    from app.models import InteractiveProgress
+    pupil=make_user(db_session,'student'); course,version,item=add_course(db_session)
+    enroll(db_session,pupil,course,version);as_user(client,pupil)
+    before=client.get(route(item)).json(); assert before['state'] is None
+    wrong={'answers':{'one':0},'attempts':{'one':1},'checkedAnswers':{'one':0},'hints':{'one':1},
+           'studio':studio(stage=0,selected=['printer']), 'studioAttempts':{'0':1},
+           'studioMistakes':{'0':studio(stage=0,selected=['printer'])}, 'projectDraft':'First thought'}
+    saved=write(client,item,before,wrong);assert saved.status_code==200,saved.text
+    state=saved.json()['state'];state['answers']['one']=1;state['checkedAnswers']['one']=1;state['attempts']['one']=2
+    state['studio']=studio();state['studioAttempts']['0']=2;state['projectDraft']='Corrected explanation'
+    saved=write(client,item,saved.json(),state);assert saved.status_code==200,saved.text
+    monkeypatch.setattr(settings,'sso_kodex_shared_secret','fixture-only-signature')
+    endpoint=f'/api/internal/lms-progress/{pupil.external_ref}'
+    detail=client.get(endpoint+'?detail=true',headers={'X-LP-Signature':_sig(pupil.external_ref+':training-detail')})
+    assert detail.status_code==200,detail.text
+    report=detail.json()['courses'][0];assert report['graded_items_total']==report['graded_items_completed']==0
+    assert report['required_items_total']==1 and report['required_items_completed']==0
+    detail_item=report['items'][0]; assert detail_item['is_interactive_lecture'] and not detail_item['completed']
+    practice=detail_item['interactive_practice'];assert practice['official'] is False
+    assert practice['stages_completed']==4 and practice['questions'][0]['is_correct'] is True
+    assert practice['questions'][0]['last_error_answer']=='Bad' and practice['questions'][0]['hints_used']==1
+    assert practice['explanation']=='Corrected explanation'
+    summary=client.get(endpoint,headers={'X-LP-Signature':_sig(pupil.external_ref)}).json()
+    assert 'interactive_practice' not in summary['courses'][0]['items'][0]
+    assert db_session.query(InteractiveProgress).count()==1
+    assert db_session.query(QuizAttempt).count()==db_session.query(ItemCompletion).count()==db_session.query(Progress).count()==0
