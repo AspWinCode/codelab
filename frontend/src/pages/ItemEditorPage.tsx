@@ -8,6 +8,7 @@ import { api, LearningItem } from '../api';
 import Layout from '../components/Layout';
 import { FONT_CODE } from '../theme';
 import { renderContentHtml } from '../utils/renderContent';
+import InteractiveLecture, { isInteractiveLecture, parseInteractiveLecture } from '../components/InteractiveLecture';
 
 const AUTOSAVE_INTERVAL_MS = 15_000; // EDT-006: не реже раза в 15 секунд
 
@@ -54,6 +55,7 @@ export default function ItemEditorPage() {
     saving.current = true;
     setStatus('saving');
     try {
+      if (item.type === 'theory' && isInteractiveLecture(content)) parseInteractiveLecture(content);
       await api.updateItem(item.id, {
         title, content, ...(answerDirty.current ? { oge_answer: ogeAnswer } : {}),
       });
@@ -248,6 +250,8 @@ export default function ItemEditorPage() {
             placeholder="Markdown: # заголовок, **жирный**, - список, ```код```, вставьте изображение через Ctrl+V или перетащите файл"
             inputProps={{ style: { fontFamily: FONT_CODE, fontSize: '0.875rem' } }}
           />
+        ) : item.type === 'theory' && isInteractiveLecture(content) ? (
+          <InteractiveLecture content={content} itemId={item.id} preview />
         ) : (
           // SEC-006/SEC-007: marked пропускает сырой HTML из исходного текста как есть —
           // без санации методист (случайно или намеренно) мог бы вставить <script>,

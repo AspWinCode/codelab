@@ -1,0 +1,41 @@
+// Isolated real player/editor bundle with mocked API; optional VPR_LESSON points to the full prepared package.
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright-core');
+const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
+const marker='<!-- codelab-interactive:v1 -->';
+const fixture={title:'Устройство компьютера',theory:'<h2>Путь данных</h2>',guided:'<p>Пример</p>',projectIntro:'<p>Радиостудия</p>',rubric:['Проверка'],practice:[{id:'p1',title:'Ввод',type:'multi',options:['Колонки','Мышь','Сканер','Проектор','Микрофон'],answer:[1,2,4],hints:['Подумай','Вспомни'],explain:'Мышь, сканер, микрофон'}],project:[{id:'j1',title:'Проект',type:'single',options:['ОЗУ','SSD'],answer:1,hints:['Память']}],exams:[[{id:'e1',title:'Контроль',type:'single',options:['ОЗУ','SSD'],answer:0,topic:'Память'}],[{id:'f1',title:'Контроль B',type:'single',options:['ОЗУ','SSD'],answer:1,topic:'Память'}]]};
+const full=process.env.VPR_LESSON?JSON.parse(fs.readFileSync(process.env.VPR_LESSON,'utf8').slice(marker.length)):fixture;
+full.theory+='<script>window.__owned=true</script><img src="https://evil.invalid/leak" onerror="window.__owned=true"><iframe src="https://evil.invalid/frame"></iframe><a href="https://evil.invalid/nav">external</a><style>body{background:url(https://evil.invalid/css)}</style><form action="https://evil.invalid/form"><input name=x></form><meta http-equiv="refresh" content="0;url=https://evil.invalid/meta"><svg onload="window.__owned=true"></svg><div onclick="window.__owned=true" class="not-approved">attack</div>';
+const serialize=x=>marker+'\n'+JSON.stringify(x);let source=serialize(full);
+(async()=>{const browser=await chromium.launch({executablePath:process.env.CHROME,headless:true});try{
+const page=await browser.newPage({viewport:{width:1366,height:768}});page.setDefaultTimeout(15000);const errors=[],external=[],writes=[];page.on('pageerror',e=>errors.push(e.message));const origin='http://localhost:5174';let me=1;
+const item=()=>({id:1,type:'theory',title:'Первое занятие',unlocked:true,children:[],content:source,completed:false});
+const old={id:2,type:'theory',title:'Старый материал Snap/Turtle',unlocked:true,children:[],content:'<h2>Старый материал</h2><p>Обычная лекция</p><script>window.__oldOwned=true</script><img src="/assets/example.png" onerror="window.__oldOwned=true">',completed:false};
+await page.route('**/*',async r=>{const req=r.request(),url=new URL(req.url()),p=url.pathname;if(url.origin!==origin){external.push(url.href);return r.abort();}
+if(!p.startsWith('/api/')){const file=path.join(__dirname,'../dist',p.startsWith('/assets/')?p:'index.html');return fs.existsSync(file)?r.fulfill({path:file}):r.fulfill({status:404,body:''});}
+const reply=(json,status=200)=>r.fulfill({json,status});if(p.endsWith('/auth/me'))return reply({id:me,role:'student',groups:[],full_name:'Test',directions:[]});if(p.endsWith('/unread-count'))return reply({count:0});if(p.endsWith('/notifications'))return reply([]);if(p.endsWith('/dashboard'))return reply({courses:[],recent_results:[]});
+if(p.endsWith('/tree')||p.endsWith('/preview-tree'))return reply([item(),old]);
+if(p.endsWith('/items/1')){if(req.method()==='PUT'){const data=req.postDataJSON();writes.push({path:p,data});source=data.content;return reply(item());}return reply(item());}
+if(req.method()!=='GET')writes.push({path:p,data:req.postDataJSON()});return reply({});});
+const q=id=>page.locator('[data-question="'+id+'"]');
+const fill=async question=>{const box=q(question.id),a=question.answer;
+if(question.type==='digits'){await box.getByRole('textbox').fill(a);return;}
+if(question.type==='match'){for(let i=0;i<a.length;i++)await box.locator('select').nth(i).selectOption(String(a[i]));return;}
+const inputs=box.locator('input');if(question.type==='single')await inputs.nth(a).check();else for(let i=0;i<await inputs.count();i++)await inputs.nth(i).setChecked(a.includes(i));};
+await page.goto(origin+'/courses/1?item=1');await q('p1').waitFor();if(process.env.VPR_LESSON){await page.waitForFunction(()=>{const imgs=[...document.querySelectorAll('.interactive-lecture img[src^="data:image/png;base64,"]')];return imgs.length===3&&imgs.every(x=>x.complete&&x.naturalWidth===1536&&x.naturalHeight===1024);});}
+await q('p1').locator('input').first().check();await q('p1').getByText('Проверить',{exact:true}).click();assert.match(await q('p1').textContent(),/Пока неверно/);await q('p1').getByText('Подсказка',{exact:true}).click();assert.match(await q('p1').textContent(),/Подсказка 1/);
+for(const question of [...full.practice,...full.project]){await fill(question);await q(question.id).getByText('Проверить',{exact:true}).click();assert.match(await q(question.id).textContent(),/Верно!/);}
+await page.getByLabel('Объясни своё решение (проверяет преподаватель)').fill('Мой черновик');
+assert.equal(await page.locator('.interactive-lecture script,.interactive-lecture iframe,.interactive-lecture form,.interactive-lecture a[href],.interactive-lecture style,.interactive-lecture [onclick],.interactive-lecture [onerror]').count(),0);
+assert.equal(await page.evaluate(()=>window.__owned),undefined);assert.deepEqual(external.filter(u=>!u.startsWith('https://fonts.googleapis.com/')),[]);
+await page.getByText('Завершить попытку',{exact:true}).click();assert(await page.getByText('Ответь на все задания.',{exact:true}).isVisible());
+for(const question of full.exams[0]){assert.equal(await q(question.id).getByText('Подсказка',{exact:true}).count(),0);await fill(question);}
+await page.getByText('Завершить попытку',{exact:true}).click();assert(await page.getByText(new RegExp('Результат: '+full.exams[0].length+' из '+full.exams[0].length)).isVisible());
+await page.reload();await q('p1').waitFor();assert.equal(await page.getByLabel('Объясни своё решение (проверяет преподаватель)').inputValue(),'Мой черновик');assert.match(await q('p1').textContent(),/Освоено/);
+await page.getByText('Новая попытка',{exact:true}).click();for(const question of full.exams[1])await fill(question);await page.getByText('Завершить попытку',{exact:true}).click();assert(await page.getByText(new RegExp('Результат: '+full.exams[1].length+' из '+full.exams[1].length)).isVisible());
+me=2;await page.reload();await q('p1').waitFor();assert.equal(await page.getByLabel('Объясни своё решение (проверяет преподаватель)').inputValue(),'');assert.equal(await q('p1').locator('input:checked').count(),0);
+for(const w of [320,375,768,1366]){await page.setViewportSize({width:w,height:768});const sizes=await page.locator('.interactive-lecture').evaluate(el=>({width:el.clientWidth,scroll:el.scrollWidth}));assert(sizes.scroll<=sizes.width+2,JSON.stringify({w,...sizes}));}
+await page.goto(origin+'/courses/1/preview?item=1');await q('p1').waitFor();await fill(full.practice[0]);await q('p1').getByText('Проверить',{exact:true}).click();await page.reload();await q('p1').waitFor();assert.equal(await q('p1').locator('input:checked').count(),0);
+await page.goto(origin+'/courses/1?item=2');await page.getByText('Обычная лекция',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.__oldOwned),undefined);
+await page.goto(origin+'/items/1/edit');await page.getByText('Предпросмотр как ученик',{exact:true}).click();await q('p1').waitFor();await page.getByText('Редактировать',{exact:true}).click();const edit=page.locator('textarea').first();await edit.waitFor();const before=source;const revised=serialize({...full,title:'Новая версия'});await edit.fill(revised);await page.getByLabel('Заголовок').focus();await page.getByText('сохранено',{exact:true}).waitFor();assert.equal(source,revised);assert.notEqual(before,source);await page.reload();await page.getByText('Предпросмотр как ученик',{exact:true}).click();await page.getByText('Новая версия',{exact:true}).waitFor();
+assert(!writes.some(x=>/attempt|complete|submissions/.test(x.path)));assert.deepEqual(errors,[]);console.log('PASS player wrong/correct/hints, every practice+project+exam, refresh/isolation/preview, legacy and malicious HTML, draft edit roundtrip, no grade-write, responsive widths');
+}finally{await browser.close()}})().catch(e=>{console.error(e);process.exit(1)});
