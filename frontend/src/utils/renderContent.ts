@@ -40,7 +40,8 @@ function isAllowedIframeSrc(src: string): boolean {
     if (url.protocol !== 'https:') return false;
     if (ALLOWED_IFRAME_HOSTS.has(url.hostname.replace(/^www\./, '').toLowerCase())) return true;
     return url.origin === 'https://codelab.tirskix.space' &&
-      /^\/uploads\/lesson-[a-z0-9-]+\.html$/i.test(url.pathname);
+      (/^\/uploads\/lesson-[a-z0-9-]+\.html$/i.test(url.pathname) ||
+       /^\/uploads\/snap3-v[0-9]+-(?:lecture|lesson)-[0-9]{3}-[a-f0-9]{14}\.html$/i.test(url.pathname));
   } catch {
     return false;
   }
