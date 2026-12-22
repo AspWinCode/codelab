@@ -417,6 +417,21 @@ class QuizAttempt(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
+class InteractiveProgress(Base):
+    """Versioned learner practice, separate from official grades and completions."""
+
+    __tablename__ = "interactive_progress"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    item_id = Column(Integer, ForeignKey("learning_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    course_version_id = Column(Integer, ForeignKey("course_versions.id", ondelete="CASCADE"), nullable=False)
+    revision = Column(String(64), nullable=False)
+    generation = Column(Integer, nullable=False)
+    state = Column(JSON, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    __table_args__ = (UniqueConstraint("user_id", "item_id", "revision", name="uq_interactive_progress_revision"),)
+
+
 class OgeAttempt(Base):
     __tablename__ = "oge_attempts"
 

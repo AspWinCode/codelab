@@ -4,13 +4,14 @@
 «Интеграция с порталом»). Эндпоинты здесь оставлены как рабочий низкоуровневый
 путь для локальной отладки Codelab без портала и как основа, которую
 переиспользует app/services/course_admin.py."""
-from fastapi import APIRouter, Depends, File as FastAPIFile, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File as FastAPIFile, Form, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_current_user, require_role
-from app.models import Course, CourseStatus, Enrollment, EnrollmentStatus, LearningItem, OgeAttempt, EgeAttempt, User
+from app.models import Course, CourseStatus, Enrollment, EnrollmentStatus, LearningItem, LearningItemType, OgeAttempt, EgeAttempt, User
 from app.schemas import (
     CourseArchiveIn,
     CourseCreate,
@@ -39,7 +40,7 @@ from app.schemas import (
     StepCheckUpdate,
     StepChecksOut,
 )
-from app.services import course_admin
+from app.services import course_admin, interactive_progress
 from app.services.course_validator import normalize_draft_positions, validate_course_before_publish
 from app.services.oge_files import oge_file_path, save_oge_file
 
@@ -108,6 +109,17 @@ def get_problem_for_student(problem_revision_id: int, db: Session = Depends(get_
     return course_admin.to_student_problem_out(db, task, user)
 
 
+@router.get("/interactive/{item_id}/progress", response_model=interactive_progress.ProgressResponse)
+def get_interactive_progress(item_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+    return interactive_progress.get_progress(db, user, item_id)
+
+
+@router.put("/interactive/{item_id}/progress", response_model=interactive_progress.ProgressResponse)
+async def save_interactive_progress(item_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_role("student"))):
+    payload = await interactive_progress.read_write_payload(request)
+    return await run_in_threadpool(interactive_progress.save_progress, db, user, item_id, payload)
+
+
 @router.post("/quizzes/{item_id}/attempts", response_model=QuizAttemptOut)
 def submit_quiz_attempt(
     item_id: int,
@@ -117,6 +129,7 @@ def submit_quiz_attempt(
 ):
     """Проверка синхронная — сравнение отмеченных вариантов с эталоном не
     требует песочницы (в отличие от кода в submissions.py/app.worker)."""
+    interactive_progress.authorize_active_learner_item(db, user, item_id, LearningItemType.QUIZ, write=True)
     return course_admin.submit_quiz_attempt(db, item_id, user.id, payload.answers)
 
 
