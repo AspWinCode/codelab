@@ -844,7 +844,7 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
   };
 
   return (
-    <Container maxWidth="md" sx={{ py: 4 }}>
+    <Container maxWidth="md" sx={{ py: 4, minWidth: 0, overflowWrap: 'anywhere' }}>
       <Typography variant="h2" sx={{ mb: 1 }}>{item.title}</Typography>
       {shuffle && attemptIndex === null && <LinearProgress aria-label="Загружаем тест" />}
       {lastAttempt && !result && (
@@ -882,6 +882,7 @@ function QuizView({ item, onSubmitted, courseId, preview }: {
                   {order.map((oi) => (
                     <FormControlLabel
                       key={oi}
+                      sx={{alignItems:'flex-start',minWidth:0,mr:0,'& .MuiFormControlLabel-label':{minWidth:0,overflowWrap:'anywhere',whiteSpace:'normal'}}}
                       control={<Checkbox
                         checked={selected[qi]?.has(oi) ?? false}
                         disabled={shuffle && (submitting || result !== null)}
@@ -1357,12 +1358,13 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   // временный общий бакет — минимальный, самоисправляющийся зазор (следующее
   // успешное сохранение на сервер всё расставит по местам).
   const [meId, setMeId] = useState<number | null>(null);
+  const [meRole, setMeRole] = useState<string | null>(null);
   // Направления ученика (из LMS, см. kodex_sso.py на портале) — используются,
   // например, чтобы показать кнопку копирования входных данных примеров
   // только ученикам направления "эксперт" (п.14.10.2026).
   const [meDirections, setMeDirections] = useState<string[]>([]);
   useEffect(() => {
-    api.me().then((me) => { setMeId(me.id); setMeDirections(me.directions || []); }).catch(() => {});
+    api.me().then((me) => { setMeId(me.id); setMeRole(me.role); setMeDirections(me.directions || []); }).catch(() => {});
   }, []);
   const isExpertDirection = meDirections.includes('expert');
 
@@ -1684,12 +1686,12 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
           Режим предпросмотра — вы видите черновик курса так же, как его увидит ученик. Ответы и прогресс не сохраняются.
         </Alert>
       )}
-      <Box sx={{ display: 'flex', flexDirection: selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { xs: 'column', md: 'row' } : 'row' }}>
+      <Box sx={{ display: 'flex', flexDirection: (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { xs: 'column', md: 'row' } : 'row' }}>
         <Drawer
           variant="permanent"
           sx={{
-            width: selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { xs: '100%', md: DRAWER_WIDTH } : DRAWER_WIDTH, flexShrink: 0,
-            '& .MuiDrawer-paper': selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
+            width: (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { xs: '100%', md: DRAWER_WIDTH } : DRAWER_WIDTH, flexShrink: 0,
+            '& .MuiDrawer-paper': (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
           }}
         >
           <List dense>
@@ -1761,7 +1763,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               <Box>
                 <Typography variant="h2" sx={{ mb: 2 }}>{selected.title}</Typography>
                 {selected.type === 'theory' && isInteractiveLecture(selected.content) ? (
-                  <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} />
+                  (!preview && meRole === null ? <Alert severity="info">Загрузка профиля ученика…</Alert> : <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} learner={meRole === 'student'} />)
                 ) : selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
                   <HtmlLectureFrame content={selected.content || selected.description || ''} />
                 ) : (
