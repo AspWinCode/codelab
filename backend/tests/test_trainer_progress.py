@@ -133,3 +133,18 @@ def test_learner_interactive_report_is_separate_from_official_grades(client, db_
     assert 'interactive_practice' not in summary['courses'][0]['items'][0]
     assert db_session.query(InteractiveProgress).count()==1
     assert db_session.query(QuizAttempt).count()==db_session.query(ItemCompletion).count()==db_session.query(Progress).count()==0
+
+
+def test_legacy_lms_summary_retains_original_checklist_and_quiz_shape(client, db_session, monkeypatch):
+    s=make_user(db_session,'student');course,v,_,quiz,*_=_fixture(db_session,s)
+    snap=LearningItem(course_version_id=v.id,type=LearningItemType.SNAP_TASK,title='Legacy Snap',steps=[{'title':'A'},{'title':'B'}]);db_session.add(snap);db_session.flush()
+    db_session.add(ItemCompletion(user_id=s.id,item_id=snap.id,step_checks=[True,False]))
+    db_session.add(QuizAttempt(user_id=s.id,item_id=quiz.id,answers=[[0,2],'SSD'],score=100));db_session.commit()
+    monkeypatch.setattr(settings,'sso_kodex_shared_secret','fixture-only-signature')
+    route=f'/api/internal/lms-progress/{s.external_ref}';report=client.get(route,headers={'X-LP-Signature':_sig(s.external_ref)}).json()
+    assert set(report)=={'points_total','rank_name','courses','recent_submissions','checklist_steps_total','checklist_steps_done'}
+    legacy=report['courses'][0];assert set(legacy)=={'course_id','course_title','tasks_total','tasks_solved','points','checklist_steps_total','checklist_steps_done','items'}
+    assert report['checklist_steps_total']==2 and report['checklist_steps_done']==1
+    byid={i['item_id']:i for i in legacy['items']};assert set(byid)=={snap.id,quiz.id}
+    assert set(byid[quiz.id])=={'item_id','title','type','completed','attempts','step_checks','step_total','last_verdict','last_score'}
+    assert byid[quiz.id]['last_score']==100 and byid[snap.id]['step_checks']==[True,False]
