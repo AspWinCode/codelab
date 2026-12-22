@@ -1,0 +1,99 @@
+import hashlib
+import hmac
+from datetime import datetime, timezone
+
+from app.config import settings
+from app.models import (Course, CourseStatus, CourseVersion, Enrollment, EnrollmentStatus,
+                        LearningItem, LearningItemType, QuizAttempt, ItemCompletion, Progress)
+from app.services.progress import compute_progress_for_lms
+from tests.conftest import as_user, make_user
+
+
+def _fixture(db, student):
+    course = Course(title='VPR fixture', status=CourseStatus.PUBLISHED)
+    db.add(course); db.flush()
+    v = CourseVersion(course_id=course.id, version_number=1, published_at=datetime.now(timezone.utc))
+    db.add(v); db.flush(); course.active_version_id = v.id
+    def item(kind, title, *, parent=None, **kw):
+        x = LearningItem(course_version_id=v.id, type=kind, title=title, parent_id=parent, **kw)
+        db.add(x); db.flush(); return x
+    topic = item(LearningItemType.TOPIC, 'Devices')
+    empty_topic = item(LearningItemType.TOPIC, 'Next topic')
+    lecture = item(LearningItemType.THEORY, 'Reading', parent=topic.id, position=0, content='<p>Hello</p>')
+    quiz = item(LearningItemType.QUIZ, 'Test', parent=topic.id, position=1, quiz_questions=[
+        {'kind':'choice','text':'Input','options':[{'text':'Mouse','correct':True},{'text':'Monitor','correct':False},{'text':'Scanner','correct':True}]},
+        {'kind':'short_text','text':'Storage','accepted_answers':['SSD'],'case_sensitive':False,'ignore_spaces':True},
+    ])
+    archived = item(LearningItemType.QUIZ, 'Archive', parent=topic.id, position=2, is_archived=True,
+                    quiz_questions=[{'text':'hidden','options':[{'text':'x','correct':True}]}])
+    optional = item(LearningItemType.THEORY, 'Optional', parent=topic.id, position=3, is_required=False)
+    db.add(Enrollment(course_id=course.id, course_version_id=v.id, user_id=student.id, status=EnrollmentStatus.ACTIVE)); db.commit()
+    return course, v, lecture, quiz, archived, optional
+
+
+def _sig(ref):
+    return hmac.new(settings.sso_kodex_shared_secret.encode(), ref.encode(), hashlib.sha256).hexdigest()
+
+
+def test_quiz_only_course_included_even_without_attempts_and_topic_progress(client, db_session):
+    s = make_user(db_session, 'student')
+    course, v, lecture, quiz, archived, optional = _fixture(db_session, s)
+    report = compute_progress_for_lms(db_session, s, detail=True)['courses'][0]
+    assert report['course_id'] == course.id
+    assert report['tasks_total'] == report['tasks_solved'] == 0
+    assert (report['required_items_total'], report['required_items_completed']) == (2, 0)
+    assert (report['graded_items_total'], report['graded_items_completed']) == (1, 0)
+    assert (report['theory_total'], report['theory_completed']) == (2, 0)
+    assert (report['topics_total'], report['topics_completed']) == (1, 0)
+    assert (report['native_quiz_total'], report['native_quiz_attempted']) == (1, 0)
+    assert {i['item_id'] for i in report['items']} == {lecture.id,quiz.id,optional.id}
+    # The actual learner entry points (not direct DB writes).
+    as_user(client, s)
+    assert client.put(f'/api/courses/{course.id}/items/{lecture.id}/complete').status_code == 200
+    route=f'/api/courses/quizzes/{quiz.id}/attempts'
+    wrong=client.post(route,json={'answers':[[0], ' s s d ']}); assert wrong.status_code == 200 and wrong.json()['score']==50
+    right=client.post(route,json={'answers':[[0,2],'SSD']}); assert right.status_code == 200 and right.json()['score']==100
+    report=compute_progress_for_lms(db_session,s,detail=True)['courses'][0]
+    assert (report['required_items_completed'],report['graded_items_completed'],report['theory_completed'],report['topics_completed']) == (2,1,1,1)
+    assert report['native_quiz_attempted']==1
+    byid={i['item_id']:i for i in report['items']}
+    assert byid[lecture.id]['completed_at'] and byid[lecture.id]['completed']
+    q=byid[quiz.id]; assert q['attempts']==2 and q['last_score']==q['best_score']==100 and q['completed']
+    wrong_detail=q['quiz_attempts'][1]['questions']
+    assert wrong_detail[0]=={'title':'Input','selected':['Mouse'],'correct':['Mouse','Scanner'],'is_correct':False}
+    assert wrong_detail[1]['is_correct'] is True
+    assert db_session.query(Progress).filter_by(user_id=s.id).one().total_items==1
+    assert db_session.query(ItemCompletion).filter_by(user_id=s.id).count()==1
+
+
+def test_signed_detail_scope_and_student_history_isolation(client,db_session,monkeypatch):
+    s=make_user(db_session,'student'); other=make_user(db_session,'student','lp-other-student')
+    course,v,lecture,quiz,*_=_fixture(db_session,s)
+    db_session.add(Enrollment(course_id=course.id,course_version_id=v.id,user_id=other.id,status=EnrollmentStatus.ACTIVE))
+    db_session.add_all([QuizAttempt(user_id=s.id,item_id=quiz.id,answers=[[0,2],'SSD'],score=100),
+                        QuizAttempt(user_id=other.id,item_id=quiz.id,answers=[[1],'other'],score=0)])
+    db_session.commit()
+    monkeypatch.setattr(settings,'sso_kodex_shared_secret','fixture-only-signature')
+    route=f'/api/internal/lms-progress/{s.external_ref}'
+    summary=client.get(route,headers={'X-LP-Signature':_sig(s.external_ref)})
+    assert summary.status_code==200, summary.text
+    summary_items=summary.json()['courses'][0]['items']; assert all('quiz_attempts' not in i and 'interactive_practice' not in i for i in summary_items)
+    refused=client.get(route+'?detail=true',headers={'X-LP-Signature':_sig(s.external_ref)})
+    assert refused.status_code==401
+    detail=client.get(route+'?detail=true',headers={'X-LP-Signature':_sig(s.external_ref+':training-detail')})
+    assert detail.status_code==200,detail.text
+    q=next(i for i in detail.json()['courses'][0]['items'] if i['item_id']==quiz.id)
+    assert q['attempts']==1 and q['quiz_attempts'][0]['score']==100
+    assert q['quiz_attempts'][0]['questions'][1]['selected']==['SSD']
+    assert 'other' not in detail.text
+
+
+def test_latest_best_and_history_bound_are_independent(db_session):
+    s=make_user(db_session,'student'); _,_,_,quiz,*_=_fixture(db_session,s)
+    for i in range(22):
+        db_session.add(QuizAttempt(user_id=s.id,item_id=quiz.id,answers=[[0,2],'SSD'] if i==0 else [[1],'bad'],score=100 if i==0 else 0))
+    db_session.commit()
+    report=compute_progress_for_lms(db_session,s,detail=True)['courses'][0]
+    q=next(i for i in report['items'] if i['item_id']==quiz.id)
+    assert (q['attempts'],q['last_score'],q['best_score'])==(22,0,100)
+    assert q['completed'] and len(q['quiz_attempts'])==20 and q['quiz_attempts_truncated']

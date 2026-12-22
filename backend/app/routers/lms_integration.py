@@ -21,15 +21,18 @@ def _check_signature(external_ref: str, signature: str) -> None:
 @router.get("/internal/lms-progress/{external_ref}")
 def lms_progress(
     external_ref: str,
+    detail: bool = False,
     db: Session = Depends(get_db),
     x_lp_signature: str = Header(default=""),
 ):
-    _check_signature(external_ref, x_lp_signature)
+    # Detail carries student answers/explanations. Bind opt-in to a distinct
+    # HMAC so an older LMS summary signature cannot be replayed for details.
+    _check_signature(external_ref + ':training-detail' if detail else external_ref, x_lp_signature)
     user = db.query(User).filter(User.external_ref == external_ref).first()
     if not user:
         raise HTTPException(status_code=404, detail="Ученик ещё не заходил в Codelab")
 
-    data = compute_progress_for_lms(db, user)
+    data = compute_progress_for_lms(db, user, detail=detail)
     if data is None:
         raise HTTPException(status_code=404, detail="Ученик ещё не отправлял решений")
     return data
@@ -89,10 +92,13 @@ def enroll(
 def unenroll(
     course_id: int,
     external_ref: str,
+    detail: bool = False,
     db: Session = Depends(get_db),
     x_lp_signature: str = Header(default=""),
 ):
-    _check_signature(external_ref, x_lp_signature)
+    # Detail carries student answers/explanations. Bind opt-in to a distinct
+    # HMAC so an older LMS summary signature cannot be replayed for details.
+    _check_signature(external_ref + ':training-detail' if detail else external_ref, x_lp_signature)
 
     user = db.query(User).filter(User.external_ref == external_ref).first()
     if not user:
