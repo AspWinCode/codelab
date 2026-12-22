@@ -10,12 +10,18 @@ from tests.test_lms_admin import _sig, _staff_qs
 def test_interactive_source_roundtrip(client, db_session, monkeypatch):
     monkeypatch.setattr(settings, "sso_kodex_shared_secret", "interactive-fixture-secret")
     marker = "<!-- codelab-interactive:v1 -->"
-    path = os.getenv("VPR_LESSON")
+    manual_path = os.getenv("VPR_MANUAL_LESSON")
+    path = manual_path or os.getenv("VPR_LESSON")
     if path:
         content = Path(path).read_text(encoding="utf-8")
     else:
         content = marker + "\n" + json.dumps({"title": "Проверка", "theory": "A" * 6_200_000}, ensure_ascii=False)
-    assert len(content.encode()) > 6_000_000
+    if manual_path:
+        package = json.loads(content[len(marker):])
+        assert package['simulation']['kind'] == 'audio-studio-v1'
+        assert package['practice'] == [] and package['exams'] == []
+    else:
+        assert len(content.encode()) > 6_000_000
     qs = _staff_qs()
     headers = {"X-LP-Signature": _sig("lp-user-1")}
     made = client.post(f"/api/lms-admin/courses?{qs}", json={"title": "Interactive isolated test"}, headers=headers)

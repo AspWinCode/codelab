@@ -29,9 +29,10 @@ export function isAudioStudioSimulation(v:unknown):v is AudioStudioSimulation {
 export function parseInteractiveLecture(content:string):Lesson {
   if(!isInteractiveLecture(content)||content.length>8_000_000)throw new Error('Неверный формат или файл больше допустимого размера (8 МБ).');
   const data=JSON.parse(content.slice(INTERACTIVE_MARKER.length)) as Lesson;
-  if(!data||!string(data.title)||!string(data.theory,7_500_000)||!string(data.guided,100_000)||!string(data.projectIntro,10_000)||!strings(data.rubric,20)||!Array.isArray(data.practice)||!data.practice.length||data.practice.length>60||!Array.isArray(data.project)||data.project.length>30||!Array.isArray(data.exams)||!data.exams.length||data.exams.length>10||data.exams.some(e=>!Array.isArray(e)||!e.length||e.length>40)) throw new Error('Проверьте структуру интерактивного урока.');
+  if(!data||!string(data.title)||!string(data.theory,7_500_000)||!string(data.guided,100_000)||!string(data.projectIntro,10_000)||!strings(data.rubric,20)||!Array.isArray(data.practice)||data.practice.length>60||!Array.isArray(data.project)||data.project.length>30||!Array.isArray(data.exams)||data.exams.length>10||data.exams.some(e=>!Array.isArray(e)||!e.length||e.length>40)) throw new Error('Проверьте структуру интерактивного урока.');
   const all=[...data.practice,...data.project,...data.exams.flat()];
   if(!all.every(question)||new Set(all.map(q=>q.id)).size!==all.length)throw new Error('Неверные вопросы или повторяющиеся идентификаторы.');
   if(data.simulation!==undefined&&!isAudioStudioSimulation(data.simulation))throw new Error('Проверьте конфигурацию интерактивного проекта: устройства, четыре блока, длительность и границы паузы.');
+  if(!data.simulation&&(!data.practice.length||!data.exams.length))throw new Error('Без интерактивного проекта добавьте минимум одно задание практики и один вариант контрольной.');
   return data;
 }
