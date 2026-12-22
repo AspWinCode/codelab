@@ -14,6 +14,7 @@ import {
 } from '../utils/draftStorage';
 import { quizOptionIndices, quizReferencesOptionPosition } from '../utils/quizOptionOrder';
 import { renderContentHtml } from '../utils/renderContent';
+import InteractiveLecture, { isInteractiveLecture } from '../components/InteractiveLecture';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 1200;
 
@@ -1683,12 +1684,12 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
           Режим предпросмотра — вы видите черновик курса так же, как его увидит ученик. Ответы и прогресс не сохраняются.
         </Alert>
       )}
-      <Box sx={{ display: 'flex' }}>
+      <Box sx={{ display: 'flex', flexDirection: selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { xs: 'column', md: 'row' } : 'row' }}>
         <Drawer
           variant="permanent"
           sx={{
-            width: DRAWER_WIDTH, flexShrink: 0,
-            '& .MuiDrawer-paper': { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
+            width: selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { xs: '100%', md: DRAWER_WIDTH } : DRAWER_WIDTH, flexShrink: 0,
+            '& .MuiDrawer-paper': selected?.type === 'theory' && isInteractiveLecture(selected.content) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
           }}
         >
           <List dense>
@@ -1759,7 +1760,9 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
             {selected && selected.type !== 'task' && selected.type !== 'project' && (
               <Box>
                 <Typography variant="h2" sx={{ mb: 2 }}>{selected.title}</Typography>
-                {selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
+                {selected.type === 'theory' && isInteractiveLecture(selected.content) ? (
+                  <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} />
+                ) : selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
                   <HtmlLectureFrame content={selected.content || selected.description || ''} />
                 ) : (
                   <Box
