@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, ValidationError
@@ -50,6 +50,20 @@ class StudioState(StrictModel):
     observed: bool
 
 
+class FilesWorkshopState(StrictModel):
+    kind: Literal["files-workshop-v1"]
+    apps: dict[Id, Id] = Field(max_length=3)
+    sort: dict[Id, Id] = Field(max_length=6)
+    sortChecked: bool
+    prediction: Literal["", "rename", "export"]
+    firstPrediction: Literal["", "rename", "export"]
+    conversion: Literal["original", "renamed", "exported"]
+    opened: bool
+    exported: bool
+    outgoing: list[Id] = Field(max_length=8)
+    packageChecked: bool
+
+
 class HistoryEntry(StrictModel):
     variant: Annotated[int, Field(ge=0, le=9)]
     score: Annotated[int, Field(ge=0, le=40)]
@@ -69,9 +83,9 @@ class PracticeState(StrictModel):
     history: list[HistoryEntry] = Field(default_factory=list, max_length=100)
     projectDraft: Annotated[str, StringConstraints(max_length=10000)] = ""
     rubric: list[Index] = Field(default_factory=list, max_length=20)
-    studio: StudioState | None = None
+    studio: StudioState | FilesWorkshopState | None = None
     studioAttempts: dict[Id, Counter] = Field(default_factory=dict, max_length=4)
-    studioMistakes: dict[Id, StudioState] = Field(default_factory=dict, max_length=4)
+    studioMistakes: dict[Id, StudioState | FilesWorkshopState] = Field(default_factory=dict, max_length=4)
 
 
 class ProgressWrite(StrictModel):
@@ -192,6 +206,8 @@ def _question_definition(q):
 
 
 def _simulation_definition(s):
+    if isinstance(s, dict) and s.get("kind") == "files-workshop-v1":
+        return set(s) == {"kind", "title", "goal"} and all(isinstance(s[k], str) and s[k].strip() and len(s[k]) <= n for k, n in (("title", 400), ("goal", 1000)))
     if not isinstance(s, dict) or set(s) != {"kind", "title", "goal", "devices", "blocks", "duration", "pauseStart", "pauseEnd"} or s["kind"] != "audio-studio-v1":
         return False
     if not all(isinstance(s[k], str) and s[k].strip() and len(s[k]) <= n for k, n in (("title", 400), ("goal", 1000))):
@@ -231,7 +247,63 @@ def parse_definition(content: str):
         raise invalid()
 
 
+_FILES_APPS = {"sound": "audio", "plan": "sheet", "device": "os"}
+_FILES_SORT = {"notice": "text", "poster": "image", "intro": "audio", "list": "sheet", "backup": "archive", "video": "video"}
+_FILES_SOURCE = {"notice": "notice.docx", "poster": "poster.png", "rehearsal": "rehearsal.wav", "schedule": "schedule.xlsx", "backup": "old_versions.zip", "notes": "notes.txt", "clip": "teaser.mp4", "rehearsal-mp3": "rehearsal.mp3"}
+_FILES_REQUIRED = {"notice", "poster", "schedule", "rehearsal-mp3"}
+_FILES_APP_LABELS = {"text": "Текстовый редактор", "image": "Редактор изображений", "audio": "Аудиоредактор", "sheet": "Табличный редактор", "os": "Операционная система"}
+_FILES_CATEGORY_LABELS = {"text": "Текст", "image": "Изображение", "audio": "Звук", "sheet": "Таблица", "archive": "Архив", "video": "Видео"}
+_FILES_APP_TASKS = {"sound": "Убрать лишний звук", "plan": "Таблица выступлений", "device": "Работа устройств и запуск приложений"}
+_FILES_SORT_NAMES = {"notice": "festival.final.docx", "poster": "poster.jpg", "intro": "intro.wav", "list": "participants.ods", "backup": "backup.2026.zip", "video": "dance.mp4"}
+_FILES_STAGE_LABELS = ("Выбор программ", "Типы файлов", "Переименование и экспорт", "Пакет фестиваля")
+
+
+def _normalize_files_workshop(state):
+    if state is None:
+        return None
+    s = dict(state)
+    if s.get("kind") != "files-workshop-v1":
+        raise invalid()
+    if not set(s["apps"]) <= set(_FILES_APPS) or not set(s["apps"].values()) <= set(_FILES_APP_LABELS):
+        raise invalid()
+    if not set(s["sort"]) <= set(_FILES_SORT) or not set(s["sort"].values()) <= set(_FILES_CATEGORY_LABELS):
+        raise invalid()
+    if len(set(s["outgoing"])) != len(s["outgoing"]) or not set(s["outgoing"]) <= set(_FILES_SOURCE) or ("rehearsal-mp3" in s["outgoing"] and not s["exported"]):
+        raise invalid()
+    if (s["prediction"] and not s["firstPrediction"]) or (s["conversion"] != "original" and not (s["prediction"] and s["firstPrediction"])):
+        raise invalid()
+    s["sortChecked"] = s["sortChecked"] and s["sort"] == _FILES_SORT
+    s["opened"] = s["opened"] and s["conversion"] == "exported"
+    s["packageChecked"] = s["packageChecked"] and s["exported"] and set(s["outgoing"]) == _FILES_REQUIRED
+    return s
+
+
+def _files_stages(s):
+    if s is None:
+        return (False, False, False, False)
+    return (s["apps"] == _FILES_APPS, s["sortChecked"], s["opened"], s["packageChecked"])
+
+
+def _files_answer(stage, s):
+    if not s:
+        return None
+    if stage == 0:
+        return "; ".join(f"{_FILES_APP_TASKS[k]}: {_FILES_APP_LABELS[v]}" for k, v in s["apps"].items()) or "Нет выбора программ"
+    if stage == 1:
+        return "; ".join(f"{_FILES_SORT_NAMES[k]}: {_FILES_CATEGORY_LABELS[v]}" for k, v in s["sort"].items()) or "Нет распределения"
+    if stage == 2:
+        labels = {"": "нет", "rename": "Переименование", "export": "Экспорт"}
+        fmt = {"original": "Исходный WAV", "renamed": "WAV (имя MP3)", "exported": "MP3"}
+        return f"Первое предсказание: {labels[s['firstPrediction']]}; текущее: {labels[s['prediction']]}; файл: {fmt[s['conversion']]}; открыт: {'да' if s['opened'] else 'нет'}"
+    return "; ".join(_FILES_SOURCE[f] for f in s["outgoing"]) or "Пакет пуст"
+
+
 def _normalize_studio(studio, definition):
+    if definition["kind"] == "files-workshop-v1":
+        return _normalize_files_workshop(studio)
+    if studio is not None and studio.get("kind") == "files-workshop-v1":
+        raise invalid()
+
     if studio is None:
         return None
     s = dict(studio)
@@ -493,10 +565,16 @@ def summarize_interactive_progress(db: Session, user_id: int, item: LearningItem
                           "is_correct": _is_correct(q, checked) if checked is not None else None})
     studio = lesson.get("simulation")
     stages = []
-    for i, label in enumerate(_STAGE_LABELS if studio else ()):
-        stages.append({"label": label, "completed": bool(s["studio"] and s["studio"]["stage"] > i),
-                       "attempts": s["studioAttempts"].get(str(i), 0), "answer": _studio_answer(studio, i, s["studio"]),
-                       "last_error_answer": _studio_answer(studio, i, s["studioMistakes"].get(str(i)))})
+    if studio and studio["kind"] == "files-workshop-v1":
+        completed = _files_stages(s["studio"])
+        for i, label in enumerate(_FILES_STAGE_LABELS):
+            stages.append({"label": label, "completed": completed[i], "attempts": s["studioAttempts"].get(str(i), 0),
+                           "answer": _files_answer(i, s["studio"]), "last_error_answer": _files_answer(i, s["studioMistakes"].get(str(i)))})
+    else:
+        for i, label in enumerate(_STAGE_LABELS if studio else ()):
+            stages.append({"label": label, "completed": bool(s["studio"] and s["studio"]["stage"] > i),
+                           "attempts": s["studioAttempts"].get(str(i), 0), "answer": _studio_answer(studio, i, s["studio"]),
+                           "last_error_answer": _studio_answer(studio, i, s["studioMistakes"].get(str(i)))})
     exam_total = len(lesson["exams"][s["examVariant"]]) if lesson["exams"] else 0
     updated = record.updated_at
     if updated is not None and updated.tzinfo is None:
