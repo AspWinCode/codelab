@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock
 from app.config import settings
 from app.models import Course, Enrollment, EnrollmentStatus, ItemCompletion, OgeAttempt, QuizAttempt
 from tests.conftest import as_user, make_user
@@ -9,8 +10,11 @@ from tests.test_lms_admin import _sig, _staff_qs
 
 def test_interactive_source_roundtrip(client, db_session, monkeypatch):
     monkeypatch.setattr(settings, "sso_kodex_shared_secret", "interactive-fixture-secret")
+    # Synthetic publication must never trigger a real portal request.
+    webhook = AsyncMock()
+    monkeypatch.setattr("app.services.course_admin.notify_course_webhook", webhook)
     marker = "<!-- codelab-interactive:v1 -->"
-    manual_path = os.getenv("VPR_MANUAL_LESSON")
+    manual_path = os.getenv("VPR_MANUAL_LESSON") or os.getenv("VPR_FILES_WORKSHOP_LESSON")
     path = manual_path or os.getenv("VPR_LESSON")
     if path:
         content = Path(path).read_text(encoding="utf-8")
@@ -18,7 +22,7 @@ def test_interactive_source_roundtrip(client, db_session, monkeypatch):
         content = marker + "\n" + json.dumps({"title": "Проверка", "theory": "A" * 6_200_000}, ensure_ascii=False)
     if manual_path:
         package = json.loads(content[len(marker):])
-        assert package['simulation']['kind'] == 'audio-studio-v1'
+        assert package['simulation']['kind'] == ('files-workshop-v1' if os.getenv('VPR_FILES_WORKSHOP_LESSON') else 'audio-studio-v1')
         assert package['practice'] == [] and package['exams'] == []
     else:
         assert len(content.encode()) > 6_000_000
@@ -44,6 +48,7 @@ def test_interactive_source_roundtrip(client, db_session, monkeypatch):
     assert detail.status_code==200 and detail.json()["content"]==revised
     pub=client.post(f"/api/lms-admin/courses/{cid}/publish?{qs}",headers=headers)
     assert pub.status_code==200
+    webhook.assert_awaited_once()
     course=db_session.get(Course,cid)
     assert course.active_version_id is not None
     learner=make_user(db_session,"student")
