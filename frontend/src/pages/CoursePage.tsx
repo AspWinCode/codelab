@@ -18,6 +18,7 @@ import InteractiveLecture, { isInteractiveLecture, parseInteractiveLecture } fro
 import VisualLecture, { isVisualLecture } from '../components/VisualLecture';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 1200;
+const COURSE_LOAD_TIMEOUT_MS = 30_000;
 
 type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
 
@@ -1332,6 +1333,20 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   const { courseId } = useParams();
   const [searchParams] = useSearchParams();
   const [tree, setTree] = useState<LearningItemTree[]>([]);
+  const treeRef = useRef<LearningItemTree[]>([]);
+  const storeTree = (value: LearningItemTree[]) => { treeRef.current = value; setTree(value); };
+  const [treeStatus, setTreeStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [treeError, setTreeError] = useState('');
+  const [treeRetry, setTreeRetry] = useState(0);
+  const [itemStatus, setItemStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [itemError, setItemError] = useState('');
+  const detailRequestSeq = useRef(0);
+  const detailAbort = useRef<AbortController | null>(null);
+  const positionQueue = useRef(Promise.resolve());
+  const mergeProgress = (detail: LearningItemTree, rows: LearningItemTree[]) => {
+    const metadata = flatten(rows).find(i => i.id === detail.id);
+    return metadata ? { ...detail, unlocked: metadata.unlocked, completed: metadata.completed, turtle_draft_aliases: metadata.turtle_draft_aliases } : detail;
+  };
   const [selected, setSelected] = useState<LearningItemTree | null>(null);
   const [code, setCode] = useState('print("hello")\n');
   const [stdin, setStdin] = useState('');
@@ -1367,9 +1382,17 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   // например, чтобы показать кнопку копирования входных данных примеров
   // только ученикам направления "эксперт" (п.14.10.2026).
   const [meDirections, setMeDirections] = useState<string[]>([]);
+  const [profileError, setProfileError] = useState('');
   useEffect(() => {
-    api.me().then((me) => { setMeId(me.id); setMeRole(me.role); setMeDirections(me.directions || []); }).catch(() => {});
-  }, []);
+    if (meRole !== null) return;
+    let alive = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => { controller.abort(); if (alive) setProfileError('Профиль загружается слишком долго. Попробуйте снова.'); }, COURSE_LOAD_TIMEOUT_MS);
+    setProfileError('');
+    api.me(controller.signal).then((me) => { if (alive && !controller.signal.aborted) { setMeId(me.id); setMeRole(me.role); setMeDirections(me.directions || []); } })
+      .catch(e => { if (alive && !controller.signal.aborted) setProfileError(e.message || 'Не удалось загрузить профиль.'); }).finally(() => clearTimeout(timer));
+    return () => { alive = false; controller.abort(); clearTimeout(timer); };
+  }, [treeRetry, meRole]);
   const isExpertDirection = meDirections.includes('expert');
 
   // Текущая задача, которую видит ученик в редакторе — "источник истины" для
@@ -1436,20 +1459,41 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   }, []);
 
   useEffect(() => {
+    if (!preview && meRole === null) return;
     const requestSeq = ++treeRequestSeq.current;
-    (preview ? api.getPreviewTree(Number(courseId)) : api.getTree(Number(courseId))).then((t) => {
-      if (requestSeq !== treeRequestSeq.current) return;
-      setTree(t);
+    const controller = new AbortController();
+    detailAbort.current?.abort();
+    detailRequestSeq.current++;
+    storeTree([]);
+    setSelected(null);
+    setItemStatus('idle');
+    setTreeError('');
+    setTreeStatus('loading');
+    const id = Number(courseId);
+    if (!Number.isInteger(id) || id <= 0) {
+      setTreeStatus('error'); setTreeError('Неверная ссылка на курс.'); return;
+    }
+    const timer = setTimeout(() => {
+      controller.abort();
+      if (requestSeq === treeRequestSeq.current) { setTreeError('Курс загружается слишком долго. Попробуйте снова.'); setTreeStatus('error'); }
+    }, COURSE_LOAD_TIMEOUT_MS);
+    (preview ? api.getPreviewTree(id, controller.signal) : api.getTree(id, meRole === 'student', controller.signal)).then((t) => {
+      if (requestSeq !== treeRequestSeq.current || controller.signal.aborted) return;
+      storeTree(t);
+      setTreeStatus('ready');
       const wantedId = Number(searchParams.get('item'));
-      const flat = flatten(t);
-      const initial = flat.find((i) => i.id === wantedId && i.unlocked) || flat.find((i) => i.type === 'task' && i.unlocked);
+      const flat = flatten(t).filter(i => i.unlocked && !['module', 'submodule', 'topic', 'subtopic'].includes(i.type));
+      const initial = flat.find(i => i.id === wantedId) || flat.find(i => i.type === 'task') || flat[0];
       if (initial) selectItem(initial);
-    }).catch((e) => setError(e.message));
+    }).catch((e) => { if (!controller.signal.aborted && requestSeq === treeRequestSeq.current) { setTreeError(e.message || 'Не удалось загрузить курс.'); setTreeStatus('error'); } }).finally(() => clearTimeout(timer));
+    return () => { controller.abort(); clearTimeout(timer); treeRequestSeq.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [courseId, preview]);
+  }, [courseId, preview, preview ? null : meRole, treeRetry]);
 
   useEffect(() => () => {
     resetRequests();
+    detailAbort.current?.abort();
+    detailRequestSeq.current++;
   }, []);
 
   const handleCodeChange = (value: string) => {
@@ -1472,7 +1516,13 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
     flushOnLeave();
     resetRequests();
     setError('');
+    setItemError('');
+    detailAbort.current?.abort();
+    const detailSeq = ++detailRequestSeq.current;
+    const controller = new AbortController();
+    detailAbort.current = controller;
     setSelected(item);
+    setItemStatus(item.is_lean && !preview ? 'loading' : 'ready');
     setRunResult(null);
     setSubmission(null);
     setHistory([]);
@@ -1490,59 +1540,75 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
     // предпросмотре рендерится отдельным, самодостаточным TaskPreviewView
     // (ниже) — не трогает draft/submissions/история этого компонента.
     if (preview) return;
-    const requestSeq = ++treeRequestSeq.current;
-    api.setLastPosition(Number(courseId), item.id)
-      .then(() => api.getTree(Number(courseId)).then((nextTree) => {
-        if (requestSeq === treeRequestSeq.current) setTree(nextTree);
-      }))
-      .catch(() => {});
-    if (item.type === 'task' && item.problem_revision_id) {
-      const problemRevisionId = item.problem_revision_id;
-      api.mySubmissions(problemRevisionId).then((h) => {
-        // Та же гонка, что и с getProblem ниже: если ученик уже переключился
-        // на другую задачу, пока шёл запрос, — не подставляем сюда историю
-        // уже неактуальной (предыдущей) задачи.
-        if (activeProblemRef.current !== problemRevisionId) return;
-        setHistory(h);
+    const open = (material: LearningItemTree) => {
+      if (detailSeq !== detailRequestSeq.current || controller.signal.aborted) return;
+      setSelected(mergeProgress(material, treeRef.current));
+      setItemStatus('ready');
+      // Position changes do not change unlocked/completed; avoid a second tree
+      // request on every click, especially when many students enter together.
+      positionQueue.current = positionQueue.current.then(async () => {
+        if (detailSeq !== detailRequestSeq.current) return;
+        await api.setLastPosition(Number(courseId), material.id);
       }).catch(() => {});
-      api.getProblem(problemRevisionId).then((p) => {
-        // Пока грузилась задача, ученик уже мог уйти на другую — не
-        // подставляем её код/статус в уже неактуальный экран.
-        if (activeProblemRef.current !== problemRevisionId) return;
-        setProblem(p);
-        const { code: initialCode, shouldPushToServer, source } = resolveInitialCode({
-          userId: meId,
-          problemRevisionId,
-          serverDraftCode: p.draft_code,
-          serverDraftUpdatedAt: p.draft_updated_at,
-          templateCode: p.template_code,
-        });
-        setCode(initialCode);
-        pendingCodeRef.current = initialCode;
-        if (shouldPushToServer) {
-          // Локальная резервная копия была новее серверного черновика —
-          // досылаем её, чтобы сервер и другие вкладки/устройства её тоже увидели.
-          flushDraftSave(problemRevisionId, initialCode);
-        } else {
-          // source==='template' — это ещё не черновик, а стартовая заготовка:
-          // ничего не сохранено, статус "Черновик сохранён" был бы неправдой.
-          setSaveStatus(source === 'server' ? 'saved' : 'idle');
+      loadProblem(material);
+    };
+    const loadProblem = (item: LearningItemTree) => {
+      if (item.type === 'task' && item.problem_revision_id) {
+        const problemRevisionId = item.problem_revision_id;
+        api.mySubmissions(problemRevisionId).then((h) => {
+          // Та же гонка, что и с getProblem ниже: если ученик уже переключился
+          // на другую задачу, пока шёл запрос, — не подставляем сюда историю
+          // уже неактуальной (предыдущей) задачи.
+          if (detailSeq !== detailRequestSeq.current || activeProblemRef.current !== problemRevisionId) return;
+          setHistory(h);
+        }).catch(() => {});
+        api.getProblem(problemRevisionId).then((p) => {
+          // Пока грузилась задача, ученик уже мог уйти на другую — не
+          // подставляем её код/статус в уже неактуальный экран.
+          if (detailSeq !== detailRequestSeq.current || activeProblemRef.current !== problemRevisionId) return;
+          setProblem(p);
+          const { code: initialCode, shouldPushToServer, source } = resolveInitialCode({
+            userId: meId,
+            problemRevisionId,
+            serverDraftCode: p.draft_code,
+            serverDraftUpdatedAt: p.draft_updated_at,
+            templateCode: p.template_code,
+          });
+          setCode(initialCode);
+          pendingCodeRef.current = initialCode;
+          if (shouldPushToServer) {
+            // Локальная резервная копия была новее серверного черновика —
+            // досылаем её, чтобы сервер и другие вкладки/устройства её тоже увидели.
+            flushDraftSave(problemRevisionId, initialCode);
+          } else {
+            // source==='template' — это ещё не черновик, а стартовая заготовка:
+            // ничего не сохранено, статус "Черновик сохранён" был бы неправдой.
+            setSaveStatus(source === 'server' ? 'saved' : 'idle');
+          }
+        }).catch((e) => { if (detailSeq === detailRequestSeq.current) setError(e.message); });
+      }
+    };
+    if (item.is_lean) {
+      const timer = setTimeout(() => {
+        controller.abort();
+        if (detailSeq === detailRequestSeq.current) { setItemError('Материал загружается слишком долго. Попробуйте снова.'); setItemStatus('error'); }
+      }, COURSE_LOAD_TIMEOUT_MS);
+      api.getStudentItem(Number(courseId), item.id, controller.signal).then(open).catch(e => {
+        if (!controller.signal.aborted && detailSeq === detailRequestSeq.current) {
+          setItemError(e.message || 'Не удалось загрузить материал.'); setItemStatus('error');
         }
-      }).catch((e) => setError(e.message));
-    }
+      }).finally(() => clearTimeout(timer));
+    } else open(item);
   };
 
   const refreshTreeAndSelected = () => {
     if (preview) return;
     const requestSeq = ++treeRequestSeq.current;
-    api.getTree(Number(courseId)).then((t) => {
+    api.getTree(Number(courseId), meRole === 'student').then((t) => {
       if (requestSeq !== treeRequestSeq.current) return;
-      setTree(t);
-      if (selected) {
-        const refreshed = flatten(t).find((i) => i.id === selected.id);
-        if (refreshed) setSelected(refreshed);
-      }
-    }).catch(() => {});
+      storeTree(t);
+      setSelected(current => current ? mergeProgress(current, t) : current);
+    }).catch((e) => { if (requestSeq === treeRequestSeq.current) setError(e.message); });
   };
 
   const markSelectedCompleted = async () => {
@@ -1669,12 +1735,18 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
         selectItem(target);
         return;
       }
-      if (completeCurrent) await api.completeItem(Number(courseId), selected.id);
-      await api.setLastPosition(Number(courseId), target.id);
-      const refreshedTree = await api.getTree(Number(courseId));
-      setTree(refreshedTree);
-      const refreshedTarget = flatten(refreshedTree).find((item) => item.id === target.id) || target;
-      selectItem(refreshedTarget);
+      const currentSelection = detailRequestSeq.current;
+      if (completeCurrent) {
+        await api.completeItem(Number(courseId), selected.id);
+        if (currentSelection !== detailRequestSeq.current) return;
+        const requestSeq = ++treeRequestSeq.current;
+        const refreshedTree = await api.getTree(Number(courseId), meRole === 'student');
+        if (currentSelection !== detailRequestSeq.current || requestSeq !== treeRequestSeq.current) return;
+        storeTree(refreshedTree);
+        const refreshedTarget = flatten(refreshedTree).find(item => item.id === target.id);
+        if (refreshedTarget?.unlocked) selectItem(refreshedTarget);
+        else setError('Материал больше недоступен. Обновите курс.');
+      } else if (currentSelection === detailRequestSeq.current) selectItem(target);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -1703,7 +1775,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
             '& .MuiDrawer-paper': (selected?.type === 'quiz' || (selected?.type === 'theory' && (isInteractiveLecture(selected.content) || isVisualLecture(selected.content)))) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
           }}
         >
-          <List dense>
+          <List dense aria-label="Содержание курса">
             {tree.map((item) => (
               <TreeNode key={item.id} item={item} depth={0} selectedId={selected?.id ?? null} onSelect={selectItem} />
             ))}
@@ -1711,7 +1783,19 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
         </Drawer>
 
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          {selected && selected.type === 'snap_task' ? (
+          {(treeStatus === 'loading' && (preview || !profileError)) ? (
+            <Container sx={{ py: 4 }}><Typography role="status">Загружаем содержание курса…</Typography><LinearProgress sx={{ mt: 2 }} /></Container>
+          ) : profileError && !preview ? (
+            <Container sx={{ py: 4 }}><Alert severity="error" action={<Button onClick={() => setTreeRetry(v => v + 1)}>Повторить</Button>}>{profileError}</Alert></Container>
+          ) : treeStatus === 'error' ? (
+            <Container sx={{ py: 4 }}><Alert severity="error" action={<Button onClick={() => setTreeRetry(v => v + 1)}>Повторить</Button>}>{treeError}</Alert></Container>
+          ) : tree.length === 0 ? (
+            <Container sx={{ py: 4 }}><Alert severity="info" action={<Button onClick={() => setTreeRetry(v => v + 1)}>Проверить снова</Button>}>В курсе пока нет доступных опубликованных материалов. Если курс должен быть открыт, обратитесь к преподавателю.</Alert></Container>
+          ) : itemStatus === 'loading' ? (
+            <Container sx={{ py: 4 }}><Typography role="status">Загружаем материал…</Typography><LinearProgress sx={{ mt: 2 }} /></Container>
+          ) : itemStatus === 'error' ? (
+            <Container sx={{ py: 4 }}><Alert severity="error" action={<Button onClick={() => selected && selectItem(selected)}>Повторить</Button>}>{itemError}</Alert></Container>
+          ) : selected && selected.type === 'snap_task' ? (
             <StepIframeTaskView item={selected} iframeUrl={SNAP_URL} iframeTitle="Snap!" expandLabel="Snap! на весь экран" courseId={Number(courseId)} onCompleted={refreshTreeAndSelected} preview={preview} />
           ) : selected && selected.type === 'gdevelop_task' ? (
             <StepIframeTaskView item={selected} iframeUrl={GDEVELOP_URL} iframeTitle="GDevelop" expandLabel="GDevelop на весь экран" courseId={Number(courseId)} onCompleted={refreshTreeAndSelected} preview={preview} />

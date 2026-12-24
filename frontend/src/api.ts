@@ -179,6 +179,7 @@ export interface LearningItemTree extends LearningItem {
   unlocked: boolean;
   completed: boolean;
   turtle_draft_aliases?: number[];
+  is_lean?: boolean;
 }
 
 export interface UploadResult {
@@ -264,13 +265,14 @@ export interface ProblemForStudent {
 }
 
 export const api = {
-  me: () => request<Me>('/auth/me'),
+  me: (signal?: AbortSignal) => request<Me>('/auth/me', { signal }),
   courses: () => request<Course[]>('/courses'),
   dashboard: () => request<Dashboard>('/me/dashboard'),
-  getTree: (courseId: number) => request<LearningItemTree[]>(`/courses/${courseId}/tree`),
+  getTree: (courseId: number, lean = false, signal?: AbortSignal) => request<LearningItemTree[]>(`/courses/${courseId}/tree${lean ? "?lean=true" : ""}`, { signal }),
+  getStudentItem: (courseId: number, itemId: number, signal?: AbortSignal) => request<LearningItemTree>(`/courses/${courseId}/items/${itemId}/student`, { signal }),
   // Этап 5 (ТЗ) — «Предпросмотр как ученик»: черновик курса в student-форме,
   // проверка ответов ничего не сохраняет (см. backend/app/services/course_admin.py).
-  getPreviewTree: (courseId: number) => request<LearningItemTree[]>(`/courses/${courseId}/preview-tree`),
+  getPreviewTree: (courseId: number, signal?: AbortSignal) => request<LearningItemTree[]>(`/courses/${courseId}/preview-tree`, { signal }),
   previewCheckOge: (courseId: number, itemId: number, answer: string) =>
     request<{ is_correct: boolean }>(`/courses/${courseId}/oge/${itemId}/preview-check`, {
       method: 'POST', body: JSON.stringify({ answer }),

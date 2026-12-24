@@ -61,6 +61,7 @@ jobs:
       - name: Interactive lesson and project E2E
         working-directory: frontend
         run: |
+          node tests/lean-course-tree.cjs
           node tests/visual-html-lecture.cjs
           node tests/interactive-lecture.cjs
           node tests/interactive-sync.cjs
