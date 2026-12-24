@@ -50,9 +50,19 @@ class StudioState(StrictModel):
     observed: bool
 
 
+class WorkshopActions(StrictModel):
+    trim: Annotated[int, Field(ge=0, le=5)] = 0
+    counts: list[Annotated[int, Field(ge=0, le=99)] | None] = Field(default_factory=lambda: [None, None, None], min_length=3, max_length=3)
+    totalChecked: bool = False
+    rotation: Annotated[int, Field(ge=0, le=3)] = 1
+    imageSaved: bool = False
+    keyboard: bool = False
+    renameTested: bool = False
+
+
 class FilesWorkshopState(StrictModel):
     kind: Literal["files-workshop-v1"]
-    apps: dict[Id, Id] = Field(max_length=3)
+    apps: dict[Id, Id] = Field(max_length=4)
     sort: dict[Id, Id] = Field(max_length=6)
     sortChecked: bool
     prediction: Literal["", "rename", "export"]
@@ -62,6 +72,7 @@ class FilesWorkshopState(StrictModel):
     exported: bool
     outgoing: list[Id] = Field(max_length=8)
     packageChecked: bool
+    actions: WorkshopActions | None = None
 
 
 class HistoryEntry(StrictModel):
@@ -207,7 +218,7 @@ def _question_definition(q):
 
 def _simulation_definition(s):
     if isinstance(s, dict) and s.get("kind") == "files-workshop-v1":
-        return set(s) == {"kind", "title", "goal"} and all(isinstance(s[k], str) and s[k].strip() and len(s[k]) <= n for k, n in (("title", 400), ("goal", 1000)))
+        return (set(s) == {"kind", "title", "goal"} or set(s) == {"kind", "title", "goal", "handsOn"} and s.get("handsOn") is True) and all(isinstance(s[k], str) and s[k].strip() and len(s[k]) <= n for k, n in (("title", 400), ("goal", 1000)))
     if not isinstance(s, dict) or set(s) != {"kind", "title", "goal", "devices", "blocks", "duration", "pauseStart", "pauseEnd"} or s["kind"] != "audio-studio-v1":
         return False
     if not all(isinstance(s[k], str) and s[k].strip() and len(s[k]) <= n for k, n in (("title", 400), ("goal", 1000))):
@@ -258,13 +269,13 @@ _FILES_SORT_NAMES = {"notice": "festival.final.docx", "poster": "poster.jpg", "i
 _FILES_STAGE_LABELS = ("Выбор программ", "Типы файлов", "Переименование и экспорт", "Пакет фестиваля")
 
 
-def _normalize_files_workshop(state):
+def _normalize_files_workshop(state, hands_on=False):
     if state is None:
         return None
     s = dict(state)
     if s.get("kind") != "files-workshop-v1":
         raise invalid()
-    if not set(s["apps"]) <= set(_FILES_APPS) or not set(s["apps"].values()) <= set(_FILES_APP_LABELS):
+    if not set(s["apps"]) <= set(_FILES_APPS | ({"poster": "image"} if hands_on else {})) or not set(s["apps"].values()) <= set(_FILES_APP_LABELS):
         raise invalid()
     if not set(s["sort"]) <= set(_FILES_SORT) or not set(s["sort"].values()) <= set(_FILES_CATEGORY_LABELS):
         raise invalid()
@@ -273,34 +284,48 @@ def _normalize_files_workshop(state):
     if (s["prediction"] and not s["firstPrediction"]) or (s["conversion"] != "original" and not (s["prediction"] and s["firstPrediction"])):
         raise invalid()
     s["sortChecked"] = s["sortChecked"] and s["sort"] == _FILES_SORT
-    s["opened"] = s["opened"] and s["conversion"] == "exported"
+    if hands_on:
+        a = s["actions"] or WorkshopActions().model_dump()
+        a["totalChecked"] = a["totalChecked"] and a["counts"] == [3, 5, 4]
+        a["imageSaved"] = a["imageSaved"] and a["rotation"] == 0
+        s["actions"] = a
+    else:
+        s.pop("actions", None)
+    s["opened"] = s["opened"] and s["conversion"] == "exported" and (not hands_on or s["actions"]["renameTested"])
     s["packageChecked"] = s["packageChecked"] and s["exported"] and set(s["outgoing"]) == _FILES_REQUIRED
     return s
 
 
-def _files_stages(s):
+def _files_stages(s, hands_on=False):
     if s is None:
         return (False, False, False, False)
-    return (s["apps"] == _FILES_APPS, s["sortChecked"], s["opened"], s["packageChecked"])
+    applications = _FILES_APPS | ({"poster": "image"} if hands_on else {})
+    a = s.get("actions") or {}
+    operations = not hands_on or (a.get("trim") == 3 and a.get("counts") == [3, 5, 4] and a.get("totalChecked") and a.get("rotation") == 0 and a.get("imageSaved") and a.get("keyboard"))
+    return (bool(s["apps"] == applications and operations), s["sortChecked"], s["opened"], s["packageChecked"])
 
 
 def _files_answer(stage, s):
     if not s:
         return None
     if stage == 0:
-        return "; ".join(f"{_FILES_APP_TASKS[k]}: {_FILES_APP_LABELS[v]}" for k, v in s["apps"].items()) or "Нет выбора программ"
+        result = "; ".join(f"{_FILES_APP_TASKS.get(k, 'Поворот афиши')}: {_FILES_APP_LABELS[v]}" for k, v in s["apps"].items()) or "Нет выбора программ"
+        a = s.get("actions")
+        if a:
+            result += f"; выбранный участок звука: {a['trim']}; таблица: {a['counts']}; итог проверен: {'да' if a['totalChecked'] else 'нет'}; поворот: {90*a['rotation']}°; афиша сохранена: {'да' if a['imageSaved'] else 'нет'}; клавиатура: {'да' if a['keyboard'] else 'нет'}"
+        return result
     if stage == 1:
         return "; ".join(f"{_FILES_SORT_NAMES[k]}: {_FILES_CATEGORY_LABELS[v]}" for k, v in s["sort"].items()) or "Нет распределения"
     if stage == 2:
         labels = {"": "нет", "rename": "Переименование", "export": "Экспорт"}
         fmt = {"original": "Исходный WAV", "renamed": "WAV (имя MP3)", "exported": "MP3"}
-        return f"Первое предсказание: {labels[s['firstPrediction']]}; текущее: {labels[s['prediction']]}; файл: {fmt[s['conversion']]}; открыт: {'да' if s['opened'] else 'нет'}"
+        return f"Первое предсказание: {labels[s['firstPrediction']]}; текущее: {labels[s['prediction']]}; файл: {fmt[s['conversion']]}; открыт: {'да' if s['opened'] else 'нет'}" + (f"; переименование проверено: {'да' if s['actions']['renameTested'] else 'нет'}" if s.get("actions") else "")
     return "; ".join(_FILES_SOURCE[f] for f in s["outgoing"]) or "Пакет пуст"
 
 
 def _normalize_studio(studio, definition):
     if definition["kind"] == "files-workshop-v1":
-        return _normalize_files_workshop(studio)
+        return _normalize_files_workshop(studio, definition.get("handsOn") is True)
     if studio is not None and studio.get("kind") == "files-workshop-v1":
         raise invalid()
 
@@ -566,7 +591,7 @@ def summarize_interactive_progress(db: Session, user_id: int, item: LearningItem
     studio = lesson.get("simulation")
     stages = []
     if studio and studio["kind"] == "files-workshop-v1":
-        completed = _files_stages(s["studio"])
+        completed = _files_stages(s["studio"], studio.get("handsOn") is True)
         for i, label in enumerate(_FILES_STAGE_LABELS):
             stages.append({"label": label, "completed": completed[i], "attempts": s["studioAttempts"].get(str(i), 0),
                            "answer": _files_answer(i, s["studio"]), "last_error_answer": _files_answer(i, s["studioMistakes"].get(str(i)))})
@@ -585,3 +610,17 @@ def summarize_interactive_progress(db: Session, user_id: int, item: LearningItem
             "stage_total": len(stages), "stages_completed": sum(x["completed"] for x in stages), "stages": stages,
             "questions": questions, "explanation": s["projectDraft"], "rubric_selected": [lesson["rubric"][i] for i in s["rubric"]],
             "exam_score": s["examScore"], "exam_total": exam_total, "official": False}
+
+def require_enhanced_workshop_completion(db: Session, user_id: int, item: LearningItem):
+    if item.type != LearningItemType.THEORY or not (item.content or "").startswith(MARKER):
+        return
+    try:
+        lesson = parse_definition(item.content)
+    except HTTPException:
+        return  # do not change completion of legacy, malformed materials
+    sim = lesson.get("simulation") or {}
+    if sim.get("kind") != "files-workshop-v1" or sim.get("handsOn") is not True:
+        return
+    report = summarize_interactive_progress(db, user_id, item)
+    if not report or report["stages_completed"] != 4 or len(report["explanation"].strip()) < 20:
+        raise HTTPException(422, "Заверши четыре этапа лаборатории и напиши объяснение (не менее 20 символов). Дождись сохранения практики.")

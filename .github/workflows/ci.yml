@@ -64,5 +64,6 @@ jobs:
           node tests/interactive-lecture.cjs
           node tests/interactive-sync.cjs
           node tests/files-workshop.cjs
+          node tests/files-workshop-hands-on.cjs
           node tests/audio-studio.cjs
           STUDIO_MANUAL=1 node tests/audio-studio.cjs
