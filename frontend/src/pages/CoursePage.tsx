@@ -15,6 +15,7 @@ import {
 import { quizOptionIndices, quizReferencesOptionPosition } from '../utils/quizOptionOrder';
 import { renderContentHtml } from '../utils/renderContent';
 import InteractiveLecture, { isInteractiveLecture, parseInteractiveLecture } from '../components/InteractiveLecture';
+import VisualLecture, { isVisualLecture } from '../components/VisualLecture';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 1200;
 
@@ -1694,12 +1695,12 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
           Режим предпросмотра — вы видите черновик курса так же, как его увидит ученик. Ответы и прогресс не сохраняются.
         </Alert>
       )}
-      <Box sx={{ display: 'flex', flexDirection: (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { xs: 'column', md: 'row' } : 'row' }}>
+      <Box sx={{ display: 'flex', flexDirection: (selected?.type === 'quiz' || (selected?.type === 'theory' && (isInteractiveLecture(selected.content) || isVisualLecture(selected.content)))) ? { xs: 'column', md: 'row' } : 'row' }}>
         <Drawer
           variant="permanent"
           sx={{
-            width: (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { xs: '100%', md: DRAWER_WIDTH } : DRAWER_WIDTH, flexShrink: 0,
-            '& .MuiDrawer-paper': (selected?.type === 'quiz' || (selected?.type === 'theory' && isInteractiveLecture(selected.content))) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
+            width: (selected?.type === 'quiz' || (selected?.type === 'theory' && (isInteractiveLecture(selected.content) || isVisualLecture(selected.content)))) ? { xs: '100%', md: DRAWER_WIDTH } : DRAWER_WIDTH, flexShrink: 0,
+            '& .MuiDrawer-paper': (selected?.type === 'quiz' || (selected?.type === 'theory' && (isInteractiveLecture(selected.content) || isVisualLecture(selected.content)))) ? { width: { xs: '100%', md: DRAWER_WIDTH }, position: { xs: 'static', md: 'sticky' }, top: 64, height: { xs: 'auto', md: 'calc(100vh - 64px)' }, maxHeight: { xs: '35vh', md: 'none' } } : { width: DRAWER_WIDTH, position: 'sticky', top: 64, height: 'calc(100vh - 64px)' },
           }}
         >
           <List dense>
@@ -1759,8 +1760,8 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
             <ProjectPreviewView key={selected.id} item={selected} />
           ) : (
           <Container
-            maxWidth={selected?.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? false : 'md'}
-            sx={selected?.type === 'theory' && (selected.content || '').includes('html-lesson-embed')
+            maxWidth={selected?.type === 'theory' && ((selected.content || '').includes('html-lesson-embed') || isVisualLecture(selected.content)) ? false : 'md'}
+            sx={selected?.type === 'theory' && ((selected.content || '').includes('html-lesson-embed') || isVisualLecture(selected.content))
               ? { py: 2, px: { xs: 1.5, md: 2.5 }, width: '100%' }
               : { py: 4 }}
           >
@@ -1772,6 +1773,10 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                 <Typography variant="h2" sx={{ mb: 2 }}>{selected.title}</Typography>
                 {selected.type === 'theory' && isInteractiveLecture(selected.content) ? (
                   (!preview && meRole === null ? <Alert severity="info">Загрузка профиля ученика…</Alert> : <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} learner={meRole === 'student'} onReady={onWorkshopReady} />)
+                ) : selected.type === 'theory' && isVisualLecture(selected.content) ? (
+                  <Box className="lecture-content" onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
+                    <VisualLecture content={selected.content!} />
+                  </Box>
                 ) : selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
                   <HtmlLectureFrame content={selected.content || selected.description || ''} />
                 ) : (

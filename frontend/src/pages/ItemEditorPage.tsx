@@ -9,6 +9,7 @@ import Layout from '../components/Layout';
 import { FONT_CODE } from '../theme';
 import { renderContentHtml } from '../utils/renderContent';
 import InteractiveLecture, { isInteractiveLecture, parseInteractiveLecture } from '../components/InteractiveLecture';
+import VisualLecture, { isVisualLecture, importVisualLecture } from '../components/VisualLecture';
 
 const AUTOSAVE_INTERVAL_MS = 15_000; // EDT-006: не реже раза в 15 секунд
 
@@ -56,10 +57,12 @@ export default function ItemEditorPage() {
     setStatus('saving');
     try {
       if (item.type === 'theory' && isInteractiveLecture(content)) parseInteractiveLecture(content);
+      const preparedContent = item.type === 'theory' && isVisualLecture(content) ? importVisualLecture(content) : content;
       await api.updateItem(item.id, {
-        title, content, ...(answerDirty.current ? { oge_answer: ogeAnswer } : {}),
+        title, content: preparedContent, ...(answerDirty.current ? { oge_answer: ogeAnswer } : {}),
       });
       if (sent === revision.current) {
+        if (preparedContent !== content) setContent(preparedContent);
         dirtyRef.current = false;
         answerDirty.current = false;
         setStatus('saved');
@@ -252,6 +255,8 @@ export default function ItemEditorPage() {
           />
         ) : item.type === 'theory' && isInteractiveLecture(content) ? (
           <InteractiveLecture content={content} itemId={item.id} preview />
+        ) : item.type === 'theory' && isVisualLecture(content) ? (
+          <VisualLecture content={content} />
         ) : (
           // SEC-006/SEC-007: marked пропускает сырой HTML из исходного текста как есть —
           // без санации методист (случайно или намеренно) мог бы вставить <script>,

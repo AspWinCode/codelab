@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Программное обеспечение и типы файлов</title><style>
+body{margin:0;padding:16px;background:#f7f5fc;}.visual-lecture {
+  --vl-ink: #271b43;
+  --vl-purple: #6130a0;
+  color: var(--vl-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.65;
+  max-width: 1050px;
+  min-width: 0;
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.visual-lecture *, .visual-lecture *::before, .visual-lecture *::after { box-sizing: border-box; }
+.visual-lecture h2, .visual-lecture h3, .visual-lecture h4 { line-height: 1.28; margin: 0 0 .65rem; }
+.visual-lecture h2 { font-size: clamp(1.3rem, 3vw, 1.7rem); color: var(--vl-purple); }
+.visual-lecture h3 { font-size: 1.12rem; }
+.visual-lecture p { margin: .55rem 0; }
+.visual-lecture ul, .visual-lecture ol { margin: .6rem 0; padding-left: 1.45rem; }
+.visual-lecture li { margin: .3rem 0; }
+.visual-lecture .vl-hero {
+  color: white; background: linear-gradient(120deg, #332069 0%, #6939b2 58%, #315c9f 100%);
+  border-radius: 20px; padding: clamp(1.1rem, 4vw, 2rem); margin: 0 0 1.1rem;
+  box-shadow: 0 8px 26px rgba(67, 38, 118, .14);
+}
+.visual-lecture .vl-hero h2 { color: white; font-size: clamp(1.55rem, 4vw, 2.2rem); margin-bottom: .45rem; }
+.visual-lecture .vl-kicker { color: #e6d9fc; font-weight: 750; font-size: .82rem; letter-spacing: .04em; }
+.visual-lecture .vl-lead { font-size: 1.09rem; max-width: 56rem; }
+.visual-lecture .vl-section { border: 1px solid #e4d9f3; background: #fff; padding: clamp(.85rem, 3vw, 1.5rem); margin: 1.15rem 0; border-radius: 18px; }
+.visual-lecture .vl-grid, .visual-lecture .vl-grid-two {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .8rem; margin: .85rem 0;
+}
+.visual-lecture .vl-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.visual-lecture .vl-card { min-width: 0; padding: 1rem; border: 1px solid #dfd4ef; border-radius: 14px; background: #f7f2ff; }
+.visual-lecture .vl-violet { background: #f3edfd; border-color: #d7c3ef; color: #3c256c; }
+.visual-lecture .vl-blue { background: #eef5ff; border-color: #c7d9f3; color: #244b7f; }
+.visual-lecture .vl-teal { background: #e8f8f6; border-color: #a8ded6; color: #185752; }
+.visual-lecture .vl-amber { background: #fff5df; border-color: #e7cd92; color: #754d10; }
+.visual-lecture .vl-badge, .visual-lecture .vl-label {
+  display: inline-block; font-size: .77rem; line-height: 1.3; font-weight: 750; padding: .23rem .55rem;
+  margin-bottom: .5rem; border-radius: 999px; background: #fff; color: #57348b; border: 1px solid #dfd4ef;
+}
+.visual-lecture .vl-note, .visual-lecture .vl-warning, .visual-lecture .vl-success {
+  margin: 1rem 0; border-radius: 0 12px 12px 0; border-left: 5px solid #8956ba; background: #f5efff; padding: .8rem 1rem;
+}
+.visual-lecture .vl-warning { border-left-color: #ce8727; background: #fff7e6; }
+.visual-lecture .vl-success { border-left-color: #2a957b; background: #e8f8f0; }
+.visual-lecture .vl-flow { display: flex; flex-wrap: wrap; gap: .55rem; align-items: stretch; margin: 1rem 0; }
+.visual-lecture .vl-step { flex: 1 1 115px; min-width: 0; border-radius: 12px; padding: .7rem; border: 1px solid #cebce9; background: #f5efff; text-align: center; }
+.visual-lecture .vl-step strong { display: block; color: #54348a; }
+.visual-lecture .vl-arrow { align-self: center; color: #7452a4; font-weight: 900; }
+.visual-lecture .vl-filename { display: flex; flex-wrap: wrap; align-items: stretch; gap: .4rem; margin: .8rem 0; }
+.visual-lecture .vl-name, .visual-lecture .vl-extension { border-radius: 12px; padding: .8rem 1rem; flex: 1 1 145px; background: #eae2fb; color: #492584; }
+.visual-lecture .vl-extension { flex: 0 1 145px; background: #dbf5ee; color: #176450; }
+.visual-lecture .vl-filename code { display: block; padding: .15rem 0; background: transparent; font-size: clamp(1rem, 3vw, 1.45rem); font-weight: 800; color: inherit; }
+.visual-lecture .vl-table { max-width: 100%; margin: .9rem 0; border: 1px solid #dcd0ef; border-radius: 12px; overflow-x: auto; }
+.visual-lecture table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: .91rem; }
+.visual-lecture th, .visual-lecture td { padding: .65rem .6rem; border-bottom: 1px solid #e3daf0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.visual-lecture th { background: #e9dff9; color: #482b7a; }
+.visual-lecture tr:nth-child(even) td { background: #f9f6fc; }
+.visual-lecture tr:last-child td { border-bottom: 0; }
+.visual-lecture .vl-example { background: #f9f7fe; border: 1px solid #e2d9f3; border-radius: 14px; padding: 1rem; margin: .8rem 0; }
+.visual-lecture .vl-example-title { color: #5c33a2; font-weight: 800; margin: 0 0 .4rem; }
+.visual-lecture .vl-matrix { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border: 1px solid #b9d1e8; border-radius: 10px; overflow: hidden; margin: .7rem 0; }
+.visual-lecture .vl-matrix span { text-align: center; border: 1px solid #dbe8f3; padding: .35rem; background: white; font-weight: 700; }
+.visual-lecture .vl-result { color: #1b6f5c; font-weight: 800; background: #e6f7ee; padding: .4rem .65rem; border-radius: 8px; }
+.visual-lecture .vl-caption { color: #625972; font-size: .88rem; }
+.visual-lecture .vl-summary { background: linear-gradient(130deg,#f3ecfd,#e8f6fb); border: 1px solid #d6c7f0; border-radius: 18px; padding: 1.1rem; margin: 1.15rem 0; }
+.visual-lecture .vl-checklist { list-style: none; padding: 0; }
+.visual-lecture .vl-checklist li { padding: .45rem 0 .45rem 1.5rem; position: relative; }
+.visual-lecture .vl-checklist li::before { content: "✓"; position: absolute; left: 0; color: #19745d; font-weight: 900; }
+.visual-lecture code { background: #efe7fc; color: #492584; border-radius: 5px; padding: .08rem .3rem; overflow-wrap: anywhere; }
+.visual-lecture pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; background: #f3eff8; border-radius: 10px; padding: .8rem; }
+.visual-lecture img { max-width: 100%; height: auto; display: block; margin: .6rem auto; border-radius: 10px; }
+.visual-lecture figure { margin: .8rem 0; }
+.visual-lecture figcaption { color: #625972; font-size: .86rem; }
+@media (max-width: 640px) { .visual-lecture .vl-grid-two { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) {
+  .visual-lecture { font-size: .95rem; }
+  .visual-lecture .vl-section, .visual-lecture .vl-hero { border-radius: 12px; }
+  .visual-lecture .vl-card { padding: .75rem; }
+  .visual-lecture .vl-step { flex-basis: 100%; }
+  .visual-lecture .vl-arrow { display: none; }
+  .visual-lecture .vl-extension { flex: 1 1 145px; }
+  .visual-lecture th, .visual-lecture td { padding: .45rem .35rem; font-size: .8rem; }
+}
+
+</style></head><body><article class="visual-lecture">
+
+<header class="vl-hero">
+  <p class="vl-kicker">TirSkix Academy • Информатика 7 класс • Тема 2</p>
+  <h2>Программное обеспечение и типы файлов</h2>
+  <p class="vl-lead">Радиостудия уже собрана. Теперь научимся запускать нужные программы, выбирать правильные форматы файлов и готовить материалы к школьному эфиру.</p>
+</header>
+<section class="vl-section">
+  <h2>01. Что ты научишься делать</h2>
+  <div class="vl-grid-two">
+    <div class="vl-card vl-violet"><span class="vl-badge">Навык 1</span><h3>Различать три вещи</h3><p>Оборудование, программы и данные.</p></div>
+    <div class="vl-card vl-blue"><span class="vl-badge">Навык 2</span><h3>Выбирать инструмент</h3><p>Понимать, какая программа подходит для конкретной задачи.</p></div>
+    <div class="vl-card vl-teal"><span class="vl-badge">Навык 3</span><h3>Читать имя файла</h3><p>Находить расширение и предполагать формат данных.</p></div>
+    <div class="vl-card vl-amber"><span class="vl-badge">Навык 4</span><h3>Сохранять правильно</h3><p>Отличать переименование от настоящего преобразования формата.</p></div>
+  </div>
+  <aside class="vl-note"><strong>Связь с первым занятием.</strong> Ты уже знаешь, как устройства принимают, обрабатывают, сохраняют и выводят информацию. Сегодня узнаем, что управляет этими устройствами и как компьютер понимает, какой файл открыть.</aside>
+</section>
+<section class="vl-section">
+  <h2>02. Компьютер без программ</h2>
+  <p>Представь школьную радиостудию: микрофон, компьютер и колонки подключены. Но голос сам по себе не запишется. Нужна программа, которая говорит компьютеру, что делать.</p>
+  <div class="vl-grid">
+    <div class="vl-card vl-blue"><span class="vl-badge">Можно потрогать</span><h3>Оборудование</h3><p>Физические части: микрофон, клавиатура, процессор, SSD.</p><p><strong>Пример:</strong> микрофон передаёт звук компьютеру.</p></div>
+    <div class="vl-card vl-violet"><span class="vl-badge">Управляет работой</span><h3>Программное обеспечение (ПО)</h3><p>Набор программ. Программа — команды, по которым компьютер выполняет работу.</p><p><strong>Пример:</strong> аудиоредактор записывает голос.</p></div>
+    <div class="vl-card vl-teal"><span class="vl-badge">То, с чем работаем</span><h3>Данные</h3><p>Информация: запись голоса, текст объявления, картинка.</p><p><strong>Пример:</strong> сохранённый звуковой файл.</p></div>
+  </div>
+  <div class="vl-flow">
+    <div class="vl-step"><strong>Микрофон</strong><small>оборудование</small></div><span class="vl-arrow">→</span>
+    <div class="vl-step"><strong>Аудиоредактор</strong><small>программа</small></div><span class="vl-arrow">→</span>
+    <div class="vl-step"><strong>rehearsal.wav</strong><small>данные</small></div>
+  </div>
+  <p>Текстовый редактор — программа, а написанное объявление — данные. Одна программа может работать со многими файлами.</p>
+  <h3>Два важных вида ПО</h3>
+  <div class="vl-grid-two">
+    <div class="vl-card vl-violet"><span class="vl-badge">Системное</span><h3>Организует работу компьютера</h3><p>Операционная система (Windows, Linux) управляет файлами, памятью, устройствами и запуском программ.</p><p><strong>Драйвер</strong> помогает ОС взаимодействовать с конкретным устройством.</p></div>
+    <div class="vl-card vl-blue"><span class="vl-badge">Прикладное</span><h3>Помогает выполнять задачи</h3><p>Браузер открывает сайты, текстовый редактор создаёт документы, аудиоредактор обрабатывает звуковые записи, графический редактор создаёт картинки.</p></div>
+  </div>
+  <aside class="vl-warning"><strong>Не путай!</strong> Браузер — прикладная программа; интернет — не программа. Windows — операционная система, а файл приветствия — не операционная система.</aside>
+</section>
+<section class="vl-section">
+  <h2>03. Файлы, имена и расширения</h2>
+  <p><strong>Файл</strong> — порция данных, сохранённая под отдельным именем. Папка помогает хранить файлы вместе, но сама по себе не меняет их содержимое. В папке «Радиостудия» могут лежать тексты, записи, изображения и архивы.</p>
+  <h3>Разберём имя файла</h3>
+  <div class="vl-filename">
+    <div class="vl-name"><span class="vl-label">Имя</span><code>afisha.final</code><small>Понятное название</small></div>
+    <div class="vl-extension"><span class="vl-label">Расширение</span><code>.png</code><small>После последней точки</small></div>
+  </div>
+  <p>Даже если в имени несколько точек, расширение находится после <strong>последней</strong>. Расширение подсказывает предполагаемый формат, то есть как организовано содержимое файла. Формат помогает выбрать программу. Разные форматы одной категории могут хранить данные по-разному.</p>
+  <h3>Справочник форматов</h3>
+  <div class="vl-table">
+    <table><thead><tr><th scope="col">Расширения</th><th scope="col">Что обычно хранится</th><th scope="col">Чем открыть</th></tr></thead><tbody>
+      <tr><td><code>txt</code>, <code>docx</code>, <code>odt</code></td><td>Текст</td><td>Текстовый редактор</td></tr>
+      <tr><td><code>png</code>, <code>jpg</code></td><td>Изображения</td><td>Просмотрщик, редактор изображений</td></tr>
+      <tr><td><code>mp3</code>, <code>wav</code></td><td>Звук</td><td>Аудиоплеер или аудиоредактор</td></tr>
+      <tr><td><code>mp4</code></td><td>Видео</td><td>Видеоплеер</td></tr>
+      <tr><td><code>xlsx</code>, <code>ods</code></td><td>Электронные таблицы</td><td>Табличный редактор</td></tr>
+      <tr><td><code>zip</code></td><td>Архив с файлами</td><td>Архиватор</td></tr>
+    </tbody></table>
+  </div>
+  <aside class="vl-note"><strong>Пример.</strong> <code>report.final.ods</code> — электронная таблица: расширение <code>ods</code>. Если компьютер скрывает расширения, включи их отображение в просмотре файлов или открой свойства.</aside>
+</section>
+<section class="vl-section">
+  <h2>04. Почему нельзя просто изменить расширение</h2>
+  <p>Представь коробку с книгами. Если заменить наклейку «Книги» на «Яблоки», книги внутри не станут яблоками. Так же устроены файлы.</p>
+  <div class="vl-grid-two">
+    <div class="vl-card vl-amber"><span class="vl-badge">Только новое имя</span><h3>Переименование</h3><p><code>song.wav</code> → <code>song.mp3</code></p><p>Данные внутри всё ещё в формате WAV. Плеер может не распознать файл.</p><p><strong>Итог:</strong> имя другое, содержимое то же.</p></div>
+    <div class="vl-card vl-teal"><span class="vl-badge">Новый формат</span><h3>Экспорт или конвертация</h3><p><code>song.wav</code> → аудиоредактор → <code>song.mp3</code></p><p>Программа создаёт новое содержимое в формате MP3. Исходный WAV можно сохранить.</p><p><strong>Итог:</strong> меняется способ хранения данных.</p></div>
+  </div>
+  <aside class="vl-success"><strong>Запомни.</strong> WAV и MP3 — звуковые форматы, но не один и тот же формат. Чтобы создать настоящий MP3, открой исходный WAV в подходящей программе и выполни экспорт.</aside>
+</section>
+<section class="vl-section">
+  <h2>05. Как это выглядит в настоящей работе</h2>
+  <p>Руководитель радиостудии прислал объявление, афишу и расписание. Сначала узнай, какие действия нужно выполнить, затем выбери инструмент. Нельзя обрезать паузу в текстовом редакторе и нельзя вычислить сумму участников в аудиоредакторе.</p>
+  <div class="vl-example">
+    <h3 class="vl-example-title">Пример 1. Драйвер и операционная система</h3>
+    <p>Ты подключил сканер. Операционная система обнаруживает устройство, драйвер помогает передавать ему команды, а прикладная программа получает изображение.</p>
+    <div class="vl-flow"><div class="vl-step"><strong>Сканер</strong><small>устройство</small></div><span class="vl-arrow">→</span><div class="vl-step"><strong>ОС + драйвер</strong><small>системное ПО</small></div><span class="vl-arrow">→</span><div class="vl-step"><strong>Редактор</strong><small>прикладное ПО</small></div><span class="vl-arrow">→</span><div class="vl-step"><strong>Снимок</strong><small>данные</small></div></div>
+  </div>
+  <div class="vl-example">
+    <h3 class="vl-example-title">Пример 2. TXT и DOCX — оба текстовые, но разные</h3>
+    <div class="vl-grid-two">
+      <div class="vl-card vl-blue"><span class="vl-badge">Черновик</span><h3><code>notice.txt</code></h3><p>Обычные символы без оформления.</p><p>Подходит для короткой заметки.</p></div>
+      <div class="vl-card vl-violet"><span class="vl-badge">Готовый документ</span><h3><code>notice.docx</code> / <code>notice.odt</code></h3><p>Текст, размеры букв, заголовки, таблицы и оформление.</p><p>Подходит для объявления на печать.</p></div>
+    </div>
+    <p>Если просто переименовать TXT в DOCX, оформление не появится: нужно открыть файл и выбрать «Сохранить как» в подходящей программе.</p>
+  </div>
+  <div class="vl-example">
+    <h3 class="vl-example-title">Пример 3. Табличный редактор</h3>
+    <p>В расписании три группы. В ячейки таблицы мы вводим числа, а программа рассчитывает итог:</p>
+    <div class="vl-matrix"><span>А</span><span>Б</span><span>В</span><span>Итого</span><span>2</span><span>4</span><span>6</span><span class="vl-result">12</span></div>
+    <p>Если изменить 4 на 5, результат станет <strong>13</strong>. Это удобнее ручного пересчёта.</p>
+  </div>
+  <div class="vl-example">
+    <h3 class="vl-example-title">Пример 4. Аудиоредактор и изображение</h3>
+    <div class="vl-grid-two">
+      <div class="vl-card vl-blue"><h4>Звуковая дорожка</h4><div class="vl-flow"><div class="vl-step"><strong>▂▅▇▃</strong><small>голос</small></div><div class="vl-step"><strong>────</strong><small>тишина</small></div><div class="vl-step"><strong>▆▂▇▃</strong><small>голос</small></div></div><p>Громкие участки выглядят как высокие полосы, тишина — почти прямая линия. Выдели тихий участок и удали его, чтобы сократить запись.</p></div>
+      <div class="vl-card vl-teal"><h4>Афиша</h4><div class="vl-flow"><div class="vl-step"><strong>Афиша</strong><small>повёрнута</small></div><span class="vl-arrow">↶</span><div class="vl-step"><strong>Афиша</strong><small>правильно</small></div></div><p>В редакторе изображений можно повернуть афишу и сохранить её в нужном положении.</p></div>
+    </div>
+  </div>
+  <div class="vl-example">
+    <h3 class="vl-example-title">Пример 5. Имя не равно содержимому</h3>
+    <p>В папке лежит <code>sketch.v2.png</code>. Расширение — <code>png</code>, даже если в имени несколько точек. Если переименовать файл в <code>sketch.v2.jpg</code>, настоящие данные останутся PNG. Экспорт создаст JPG; исходный PNG лучше сохранить.</p>
+    <aside class="vl-note">Не угадывай формат по значку: открой свойства файла или включи отображение расширений.</aside>
+  </div>
+</section>
+<section class="vl-summary">
+  <h2>06. Перед лабораторией</h2>
+  <p>Тебя ждёт работа в виртуальной радиостудии. Помни четыре шага:</p>
+  <ul class="vl-checklist">
+    <li>Пойми задачу: звук, таблица, изображение или работа устройства?</li>
+    <li>Запусти подходящую виртуальную программу и выполни действие.</li>
+    <li>Следи, что произошло с файлом: имя, содержимое и размер — разные вещи.</li>
+    <li>Собери нужные копии в отдельную папку, исходники не удаляй.</li>
+  </ul>
+  <aside class="vl-success"><strong>Дальше — только практика.</strong> Открой следующий материал «02. Практика и проект». Всё выполняется внутри Codelab; устанавливать программы или передавать свои файлы не нужно.</aside>
+</section>
+
+</article></body></html>
