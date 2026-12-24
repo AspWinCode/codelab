@@ -21,7 +21,7 @@ const lecture=fs.readFileSync(path.join(__dirname,'../../content/vpr7-02-prototy
   if(q.endsWith('/complete')){complete.add(Number(q.match(/items\/(\d+)/)[1]));return reply({});}
   if(q.endsWith('/interactive/state'))return reply({});
   if(q.includes('/interactive'))return reply({learner_id:9,revision:'',course_version_id:1,generation:0,version:0,state:null});
-  if(q.includes('/project'))return reply([]);if(q.includes('/quiz'))return reply([]);return reply({});
+  if(q.includes('/project'))return reply({id:900,learning_item_id:5,attempt_number:1,status:'draft',submitted_at:null,reviewed_at:null,score:null,review_comment:null,due_at:null,is_overdue:false,files:[],history:[]});if(q.includes('/quiz'))return reply([]);return reply({});
  });
  await page.goto(origin+'/courses/1?item=1',{waitUntil:'domcontentloaded'});
  await page.getByText('Загружаем содержание курса…',{exact:true}).waitFor();while(!releaseTree)await page.waitForTimeout(20);treeMode='ready';releaseTree();
