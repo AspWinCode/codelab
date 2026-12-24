@@ -251,7 +251,7 @@ async def archive_item(
 
 
 @router.get("/{course_id}/tree", response_model=list[LearningItemTree])
-def get_tree(course_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def get_tree(course_id: int, lean: bool = False, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     course = db.query(Course).filter(Course.id == course_id).first()
     if not course:
         raise HTTPException(status_code=404, detail="Курс не найден")
@@ -266,11 +266,22 @@ def get_tree(course_id: int, db: Session = Depends(get_db), user: User = Depends
         course_admin.ensure_course_owner(course, user)
         version_id = course_admin.get_draft_version(db, course_id).id
 
-    items = db.query(LearningItem).filter(LearningItem.course_version_id == version_id).order_by(LearningItem.position).all()
+    if user.role == "student" and lean:
+        course_admin.require_student_course_enrollment(db, course.id, user.id)
+        items = course_admin.lean_item_query(db, version_id).all()
+        return course_admin.build_student_tree(db, user.id, items, turtle_alias_course_id=course.id, lean=True)
 
+    items = db.query(LearningItem).filter(LearningItem.course_version_id == version_id).order_by(LearningItem.position).all()
     if user.role != "student":
         return course_admin.build_tree(items)
     return course_admin.build_student_tree(db, user.id, items, turtle_alias_course_id=course.id)
+
+
+@router.get("/{course_id}/items/{item_id}/student", response_model=LearningItemTree)
+def get_student_item(course_id: int, item_id: int, db: Session = Depends(get_db),
+                     user: User = Depends(require_role("student"))):
+    course = course_admin.get_course_or_404(db, course_id)
+    return course_admin.get_student_item(db, course, user.id, item_id)
 
 
 @router.get("/{course_id}/preview-tree", response_model=list[LearningItemTree])
