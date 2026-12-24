@@ -20,7 +20,7 @@ const origin='http://localhost:5174',url=origin+'/courses/1?item=1',preview=orig
  await b('Участок 1, звук').click();await b('Удалить участок').click();await w.getByText(/содержит голос/).waitFor();
  await b('Участок 3, тишина').click();await b('Удалить участок').click();await w.getByText(/Длительность: 8 с/).waitFor();
  for(const [name,n] of [['Роботы','3'],['Игры','5'],['Медиа','3']])await w.getByLabel('Участники: '+name).fill(n);
- await b('Рассчитать итог').click();await w.getByText(/Сверь значения/).waitFor();await w.getByLabel('Участники: Медиа').fill('4');await b('Рассчитать итог').click();await w.getByText('ИТОГО: 12',{exact:true}).waitFor();
+ await b('Рассчитать итог').click();await w.getByText(/Сверь значения/).waitFor();await w.getByText('ИТОГО: 11',{exact:true}).waitFor();await w.getByLabel('Участники: Медиа').fill('4');await b('Рассчитать итог').click();await w.getByText('ИТОГО: 12',{exact:true}).waitFor();
  await b('Сохранить афишу').click();await w.getByText(/Афиша ещё повёрнута/).waitFor();await b('Повернуть влево').click();await b('Сохранить афишу').click();await w.getByText('✓ Афиша сохранена',{exact:true}).waitFor();
  await b('Подключить клавиатуру').click();await w.getByText('Лаборатория: 1 из 4',{exact:true}).waitFor();
  for(const width of [320,390,768,1366]){await A.setViewportSize({width,height:768});const dims=await w.evaluate(e=>({w:e.clientWidth,s:e.scrollWidth}));assert(dims.s<=dims.w+2,JSON.stringify({expanded:true,width,...dims}));}
