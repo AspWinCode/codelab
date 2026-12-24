@@ -337,6 +337,8 @@ class LearningItemArchiveIn(BaseModel):
 
 class LearningItemTree(LearningItemOut):
     children: List["LearningItemTree"] = []
+    # Explicit marker for clients during rolling deploy; only metadata trees are lean.
+    is_lean: bool = False
     # STU-002: заблокированные элементы видны, но недоступны для прохождения
     # (LMS-004, unlock_rules). Смысл только для взгляда ученика — методисту
     # черновик всегда возвращается с unlocked=True/completed=False.

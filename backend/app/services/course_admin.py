@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models import (
     AuditEvent,
@@ -191,6 +191,14 @@ def get_draft_status(db: Session, course_id: int) -> dict:
 _HEAVY_ITEM_FIELDS = ("content", "steps", "quiz_questions", "oge_answer")
 
 
+def lean_item_query(db: Session, version_id: int):
+    """Fetch only metadata: do not fetch TOASTed content or lazy-load it accidentally."""
+    return (db.query(LearningItem)
+            .options(*(defer(getattr(LearningItem, field), raiseload=True) for field in _HEAVY_ITEM_FIELDS))
+            .filter(LearningItem.course_version_id == version_id)
+            .order_by(LearningItem.position))
+
+
 def build_tree(
     items: list[LearningItem],
     unlocked_ids: set[int] | None = None,
@@ -208,13 +216,17 @@ def build_tree(
     # из БД, задваивая узлы поверх дерева, которое мы строим вручную ниже.
     nodes = {}
     for i in items:
-        data = LearningItemOut.model_validate(i).model_dump()
         if lean:
-            for field in _HEAVY_ITEM_FIELDS:
-                data[field] = None
+            # Never model_validate the ORM row first: Pydantic would fetch and
+            # validate all deferred attributes, defeating the projection.
+            data = {field: None if field in _HEAVY_ITEM_FIELDS else getattr(i, field)
+                    for field in LearningItemOut.model_fields}
+        else:
+            data = LearningItemOut.model_validate(i).model_dump()
         nodes[i.id] = LearningItemTree(
             **data,
             children=[],
+            is_lean=lean,
             unlocked=True if unlocked_ids is None else i.id in unlocked_ids,
             completed=False if completed_ids is None else i.id in completed_ids,
             turtle_draft_aliases=(turtle_aliases or {}).get(i.id, []),
@@ -336,6 +348,7 @@ def _turtle_draft_aliases(
 
 def build_student_tree(
     db: Session, user_id: int, items: list[LearningItem], *, turtle_alias_course_id: int | None = None,
+    lean: bool = False,
 ) -> list[LearningItemTree]:
     items_by_id = {i.id: i for i in items}
     completed_ids = passed_item_ids(db, user_id, items)
@@ -361,10 +374,54 @@ def build_student_tree(
     aliases = {} if turtle_alias_course_id is None else _turtle_draft_aliases(
         db, turtle_alias_course_id, [item for item in visible_items if item.id in unlocked_ids],
     )
-    tree = build_tree(visible_items, unlocked_ids, completed_ids - hidden_results, turtle_aliases=aliases)
+    tree = build_tree(visible_items, unlocked_ids, completed_ids - hidden_results, lean=lean, turtle_aliases=aliases)
     _propagate_structural_completion(tree)
     _strip_quiz_answers(tree)
     return tree
+
+
+def require_student_course_enrollment(db: Session, course_id: int, user_id: int) -> None:
+    # Match the established project/step-checks authorization: enrollment is
+    # scoped to the course, not an old version after republishing.
+    if not db.query(Enrollment.id).filter(
+        Enrollment.user_id == user_id,
+        Enrollment.course_id == course_id,
+        Enrollment.status == EnrollmentStatus.ACTIVE,
+    ).first():
+        raise HTTPException(status_code=403, detail="Вы не записаны на этот курс")
+
+
+def get_student_item(db: Session, course: Course, user_id: int, item_id: int) -> LearningItemTree:
+    """Authorize against the published metadata, then fetch one unlocked leaf."""
+    require_student_course_enrollment(db, course.id, user_id)
+    if not course.active_version_id:
+        raise HTTPException(status_code=404, detail="Курс ещё не опубликован")
+    items = lean_item_query(db, course.active_version_id).all()
+    # Exclude foreign, previous-version and archived items before resolving
+    # progress; never fetch their full content, even on a direct API request.
+    if not any(item.id == item_id and not item.is_archived for item in items):
+        raise HTTPException(status_code=404, detail="Элемент курса не найден")
+    pending = list(build_student_tree(db, user_id, items, turtle_alias_course_id=course.id, lean=True))
+    while pending:
+        node = pending.pop()
+        if node.id == item_id:
+            break
+        pending.extend(node.children)
+    else:
+        raise HTTPException(status_code=404, detail="Элемент курса не найден")
+    if not node.unlocked:
+        raise HTTPException(status_code=403, detail="Элемент курса пока недоступен")
+    item = (db.query(LearningItem).populate_existing()
+            .filter(LearningItem.id == item_id,
+                    LearningItem.course_version_id == course.active_version_id,
+                    LearningItem.is_archived.is_(False)).first())
+    if item is None:
+        raise HTTPException(status_code=404, detail="Элемент курса не найден")
+    detail = LearningItemTree(**LearningItemOut.model_validate(item).model_dump(),
+                              children=[], unlocked=node.unlocked, completed=node.completed,
+                              turtle_draft_aliases=node.turtle_draft_aliases)
+    _strip_quiz_answers([detail])
+    return detail
 
 
 def get_preview_tree(db: Session, course_id: int, staff_id: int) -> list[LearningItemTree]:
