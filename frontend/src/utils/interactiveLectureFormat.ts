@@ -30,7 +30,7 @@ export function isAudioStudioSimulation(v:unknown):v is AudioStudioSimulation {
 export function isFilesWorkshopSimulation(v:unknown):v is FilesWorkshopSimulation {
  if(!v||typeof v!=='object')return false;
  const s=v as FilesWorkshopSimulation;
- return exact(s,['kind','title','goal'])&&s.kind==='files-workshop-v1'&&nonempty(s.title)&&nonempty(s.goal,1000);
+ return (exact(s,['kind','title','goal'])||exact(s,['kind','title','goal','handsOn'])&&s.handsOn===true)&&s.kind==='files-workshop-v1'&&nonempty(s.title)&&nonempty(s.goal,1000);
 }
 export function parseInteractiveLecture(content:string):Lesson {
   if(!isInteractiveLecture(content)||content.length>8_000_000)throw new Error('Неверный формат или файл больше допустимого размера (8 МБ).');

@@ -56,3 +56,39 @@ def test_new_workshop_api_trainer_report_and_isolation(client, db_session):
     assert db.query(InteractiveProgress).count()==1 and db.query(ItemCompletion).count()==0 and db.query(QuizAttempt).count()==0 and db.query(Progress).count()==0
     as_user(client,b);assert client.get(route(i)).json()["state"] is None
     assert write(client,i,initial,{}).status_code==409
+
+ENHANCED = (Path(__file__).resolve().parents[2] / "content" / "vpr7-02-prototype" / "lesson-02-practice.clesson").read_text(encoding="utf-8")
+
+
+def enhanced_state():
+    s = state()
+    s["apps"]["poster"] = "image"
+    s["actions"] = {"trim":3,"counts":[3,5,4],"totalChecked":True,"rotation":0,"imageSaved":True,"keyboard":True,"renameTested":True}
+    return s
+
+
+def test_enhanced_guard_and_report(client, db_session):
+    from app.services.course_admin import mark_content_item_completed
+    from fastapi import HTTPException
+    db=db_session; c=Course(title="Enhanced workshop",status=CourseStatus.PUBLISHED); db.add(c);db.flush();v,i=add_version(db,c,1,content=ENHANCED)
+    a=make_user(db,"student","workshop-enhanced");enroll(db,a,c,v);as_user(client,a)
+    with pytest.raises(HTTPException) as ex: mark_content_item_completed(db,a.id,i)
+    assert ex.value.status_code==422
+    initial=client.get(route(i)).json()
+    wrong=enhanced_state();wrong["actions"]["trim"]=1;wrong["actions"]["renameTested"]=False;wrong["actions"]["counts"]=[3,5,3];wrong["actions"]["rotation"]=1
+    first=write(client,i,initial,{"studio":wrong,"projectDraft":"Мой ответ не подходит."})
+    assert first.status_code==200,first.text
+    report=summarize_interactive_progress(db,a.id,i)
+    assert report["stages_completed"]==2
+    assert not report["stages"][0]["completed"] and not report["stages"][2]["completed"]
+    with pytest.raises(HTTPException): mark_content_item_completed(db,a.id,i)
+    second=write(client,i,first.json(),{"studio":enhanced_state(),"projectDraft":""})
+    assert second.status_code==200,second.text
+    assert summarize_interactive_progress(db,a.id,i)["stages_completed"]==4
+    with pytest.raises(HTTPException): mark_content_item_completed(db,a.id,i)
+    third=write(client,i,second.json(),{"studio":enhanced_state(),"projectDraft":"Экспорт изменяет содержимое, а не только имя."})
+    assert third.status_code==200,third.text
+    mark_content_item_completed(db,a.id,i)
+    assert db.query(ItemCompletion).filter_by(user_id=a.id,item_id=i.id).count()==1
+    mark_content_item_completed(db,a.id,i)
+    assert db.query(ItemCompletion).filter_by(user_id=a.id,item_id=i.id).count()==1

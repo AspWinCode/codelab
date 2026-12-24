@@ -446,6 +446,8 @@ def mark_content_item_completed(db: Session, user_id: int, item: LearningItem) -
         ItemCompletion.item_id == item.id,
     ).first()
     if not exists:
+        from app.services.interactive_progress import require_enhanced_workshop_completion
+        require_enhanced_workshop_completion(db, user_id, item)
         db.add(ItemCompletion(user_id=user_id, item_id=item.id))
         db.commit()
 

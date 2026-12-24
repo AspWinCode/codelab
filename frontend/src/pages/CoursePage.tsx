@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Checkbox, Chip, Container, Divider, Drawer, FormControlLabel,
   FormGroup, IconButton, LinearProgress, List, ListItem, ListItemButton, ListItemIcon, ListItemText, Paper, Stack, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { SyntheticEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, LearningItemTree, OgeAttempt, ProblemForStudent, ProjectSubmission, QuizAttempt, RunResult, Submission, SnapAsset } from '../api';
 import CodeEditor from '../components/CodeEditor';
@@ -14,7 +14,7 @@ import {
 } from '../utils/draftStorage';
 import { quizOptionIndices, quizReferencesOptionPosition } from '../utils/quizOptionOrder';
 import { renderContentHtml } from '../utils/renderContent';
-import InteractiveLecture, { isInteractiveLecture } from '../components/InteractiveLecture';
+import InteractiveLecture, { isInteractiveLecture, parseInteractiveLecture } from '../components/InteractiveLecture';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 1200;
 
@@ -1325,6 +1325,9 @@ function SubmissionNextAction({ submission }: { submission: Submission }) {
  * позиция не сохраняется, а задания с автопроверкой (ОГЭ/тест) проверяют
  * ответ без сохранения попытки — см. OgeTaskView/QuizView выше. */
 export default function CoursePage({ preview = false }: { preview?: boolean }) {
+  const [workshopReadiness,setWorkshopReadiness]=useState<{id:number;ready:boolean}|null>(null);
+  const onWorkshopReady=useCallback((id:number,ready:boolean)=>setWorkshopReadiness(old=>old?.id===id&&old.ready===ready?old:{id,ready}),[]);
+
   const { courseId } = useParams();
   const [searchParams] = useSearchParams();
   const [tree, setTree] = useState<LearningItemTree[]>([]);
@@ -1608,6 +1611,11 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
   const navigationItems = flatten(tree).filter((item) =>
     item.unlocked && !['module', 'submodule', 'topic', 'subtopic'].includes(item.type),
   );
+  const requiresWorkshopCompletion=useMemo(()=>{
+    if(selected?.type!=='theory'||!isInteractiveLecture(selected.content))return false;
+    try{const sim=parseInteractiveLecture(selected.content!).simulation;return sim?.kind==='files-workshop-v1'&&sim.handsOn===true;}catch{return false;}
+  },[selected?.id,selected?.content]);
+  const workshopBlocked=requiresWorkshopCompletion&&!selected?.completed&&!(workshopReadiness?.id===selected?.id&&workshopReadiness?.ready);
   const lectureIndex = selected?.type === 'theory'
     ? navigationItems.findIndex((item) => item.id === selected.id)
     : -1;
@@ -1763,7 +1771,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
               <Box>
                 <Typography variant="h2" sx={{ mb: 2 }}>{selected.title}</Typography>
                 {selected.type === 'theory' && isInteractiveLecture(selected.content) ? (
-                  (!preview && meRole === null ? <Alert severity="info">Загрузка профиля ученика…</Alert> : <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} learner={meRole === 'student'} />)
+                  (!preview && meRole === null ? <Alert severity="info">Загрузка профиля ученика…</Alert> : <InteractiveLecture content={selected.content!} itemId={selected.id} userId={meId} preview={preview} learner={meRole === 'student'} onReady={onWorkshopReady} />)
                 ) : selected.type === 'theory' && (selected.content || '').includes('html-lesson-embed') ? (
                   <HtmlLectureFrame content={selected.content || selected.description || ''} />
                 ) : (
@@ -1786,7 +1794,7 @@ export default function CoursePage({ preview = false }: { preview?: boolean }) {
                     </Button>
                     <Button
                       variant="contained"
-                      disabled={!nextLecture || lectureNavigationBusy}
+                      disabled={!nextLecture || lectureNavigationBusy || workshopBlocked}
                       onClick={() => nextLecture && moveLecture(nextLecture, true)}
                     >
                       Дальше
